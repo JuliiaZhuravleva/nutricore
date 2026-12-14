@@ -80,6 +80,7 @@ class Fake:
         self.expected = Decimal(0)
         self.down = False
         self.chat_usd = CHAT_USD
+        self.answer = NUTRITION
         self.usage = SimpleNamespace(prompt_tokens=1000, completion_tokens=100)
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._chat))
         self.responses = SimpleNamespace(create=self._search)
@@ -97,7 +98,7 @@ class Fake:
 
     async def _chat(self, **_):
         self._took("chat", self.chat_usd)
-        message = SimpleNamespace(content=json.dumps(NUTRITION))
+        message = SimpleNamespace(content=json.dumps(self.answer))
         return SimpleNamespace(
             choices=[SimpleNamespace(message=message, finish_reason="stop")],
             usage=self.usage,
@@ -204,9 +205,17 @@ def _text_read(db, fake, svc):  # noqa: F811
 
 def _photo_read(db, fake, svc):  # noqa: F811
     # The whole pipeline, up to where these answers stop it: barcode, vision and the
-    # saved-food lookup. Label OCR and web search have their own routes below.
+    # saved-food lookup. Label OCR and web search have their own routes below. One
+    # food: beside another food a saved one is not looked up (the plate's grams).
+    fake.answer = {**NUTRITION, "foods": ["рис"]}
     send(_from(SASHA, photo=PHOTO))
     return SASHA, {"chat", "embed"}
+
+
+def _photo_plate_read(db, fake, svc):  # noqa: F811
+    # A plate of several foods: vision alone, no saved-food lookup paid for.
+    send(_from(SASHA, photo=PHOTO))
+    return SASHA, {"chat"}
 
 
 def _voice_read(db, fake, svc):  # noqa: F811
@@ -330,6 +339,7 @@ def _session_of(db):  # noqa: F811
 ROUTES = [
     _text_read,
     _photo_read,
+    _photo_plate_read,
     _voice_read,
     _label_ocr,
     _web_search_on_openai,

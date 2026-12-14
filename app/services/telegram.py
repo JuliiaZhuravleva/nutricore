@@ -53,6 +53,7 @@ from app.crud.crud_user import crud_user
 from app.db.session import SessionLocal
 from app.models import action_event
 from app.models import feedback as feedback_model
+from app.models.meal import Meal
 from app.services import (
     action_journal,
     ai_errors,
@@ -1212,6 +1213,57 @@ async def _replay_pending(application: Application, meals: list) -> None:
     await _show_owed(application)
 
 
+async def _reread_plates(application: Application) -> None:
+    """Once, after the replay, beside the sweep: the photo meals whose product numbers
+    were scaled by the whole plate are read anew, quietly and one by one. A model call
+    each; with the money gone none is tried, so no try is spent."""
+    try:
+        with SessionLocal() as db:
+            meals = capture.plate_scaled_meals(db)
+    except Exception as e:
+        logger.error("Plate re-reads not found: %s", type(e).__name__)
+        return
+    if not meals:
+        return
+    logger.info("Plate re-reads: %d meals found", len(meals))
+    fixed = 0
+    for meal_id in meals:
+        if not application.running:
+            logger.info("Plate re-reads stopped: the bot is stopping, next start")
+            break
+        try:
+            with SessionLocal() as db:
+                out = capture.balance_out(db)
+            if out:
+                # Out before or on the way: the rest keep their tries for a next start.
+                logger.warning("Plate re-reads put off: the balance is out")
+                break
+            if meal_id in _live_reads:
+                logger.info("Meal %s not read anew: a read is live", meal_id)
+                continue
+            with SessionLocal() as db:
+                job = capture.plate_reread(db, meal_id)
+            if job is None:
+                logger.info(
+                    "Meal %s not read anew: no photo of its own, or changed by hand",
+                    meal_id,
+                )
+                continue
+            await _start_read(application, job)
+            with SessionLocal() as db:
+                meal = db.get(Meal, meal_id)
+                source = meal.resolution_source if meal is not None else None
+        except Exception as e:
+            logger.error("Meal %s not read anew: %s", meal_id, type(e).__name__)
+            continue
+        if source in capture.PLATE_SCALED_SOURCES:
+            logger.warning("Meal %s read anew without a new answer", meal_id)
+        else:
+            fixed += 1
+            logger.info("Meal %s read anew: %s", meal_id, source)
+    logger.info("Plate re-reads: %d of %d meals read anew", fixed, len(meals))
+
+
 async def _show_given_up(application: Application, given_up: list) -> None:
     for job, done in given_up:
         if job is not None:
@@ -1255,6 +1307,8 @@ async def _sweep_loop(application: Application, meals: list) -> None:
         logger.error("Replay of pending meals failed: %s", type(e).__name__)
     finally:
         application.bot_data[REPLAY_DONE].set()
+    # Beside the sweep, not before it: a long backfill must not hold the retries up.
+    _keep_task(application.create_task(_reread_plates(application)))
     while True:
         await asyncio.sleep(SWEEP_EVERY_SECONDS)
         if not application.running:

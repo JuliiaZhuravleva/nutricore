@@ -14,7 +14,7 @@ import importlib.util
 import json
 import re
 import zlib
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -54,6 +54,21 @@ from tests.test_dish_tidy import (  # noqa: F401
 W = dish_tidy_widget
 ROOT = Path(__file__).resolve().parents[1]
 LATER = AT_12 + timedelta(minutes=5)
+
+
+class _Clock(datetime):
+    """The taps' own clock, five minutes after the batch was made: the batch lives a
+    week from AT_12, and the wall clock had passed that week (failing since 22.11)."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return LATER.astimezone(tz) if tz else LATER.replace(tzinfo=None)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_tap_clock(monkeypatch):
+    monkeypatch.setattr(W, "datetime", _Clock)
+    monkeypatch.setattr(screen_mod, "datetime", _Clock)  # «💬 Текстом» and its taps
 
 
 @pytest.fixture
