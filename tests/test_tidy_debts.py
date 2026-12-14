@@ -305,8 +305,12 @@ def test_a_star_from_words_taken_back_is_not_offered_again(db):
     key = dish_tidy.star_key(k.oats.id)
     found = dish_tidy.declines(db, user, AT_12)
     assert found[key].fingerprint is None  # whatever changes, as a merge by hand
-    # Within DECLINE_DAYS only.
-    later = AT_12 + timedelta(days=dish_tidy.DECLINE_DAYS + 1)
+    # Within DECLINE_DAYS only, counted from the undo itself: it carries the wall clock,
+    # so a window from AT_12 stopped holding a day after the test was written.
+    undone_at = found[key].at
+    inside = undone_at + timedelta(days=dish_tidy.DECLINE_DAYS - 1)
+    later = undone_at + timedelta(days=dish_tidy.DECLINE_DAYS + 1)
+    assert key in dish_tidy.taken_back_stars(db, user, inside)  # the control
     assert dish_tidy.taken_back_stars(db, user, later) == {}
 
 

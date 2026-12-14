@@ -2309,7 +2309,8 @@ def test_saved_rag_embed_text_called_with_query_text(db_session, monkeypatch):
     embed_mock = AsyncMock(return_value=[0.1] * 1536)
     monkeypatch.setattr(ois.OpenAIService, "embed_text", embed_mock)
 
-    vision = {**_NUTRITION, "foods": ["Греческий йогурт", "FAGE"]}
+    # One food: beside a second one the strategy steps aside before embedding.
+    vision = {**_NUTRITION, "foods": ["Греческий йогурт FAGE"]}
     signals = ImageSignals(
         image_data_url="data:image/jpeg;base64,abc",
         barcode=None,
@@ -2319,7 +2320,7 @@ def test_saved_rag_embed_text_called_with_query_text(db_session, monkeypatch):
     )
     asyncio.run(SavedFoodRAGStrategy().resolve(signals, db_session))
 
-    embed_mock.assert_awaited_once_with("Греческий йогурт, FAGE")
+    embed_mock.assert_awaited_once_with("Греческий йогурт FAGE")
 
 
 # ---------------------------------------------------------------------------
@@ -2739,3 +2740,144 @@ def test_a_vision_reply_without_tags_leaves_a_database_hit_untagged(monkeypatch)
     result = _resolve_with(monkeypatch, _OFF_RESULT, _NUTRITION)
     assert result.source == "barcode_off"
     assert "food_items" not in result.nutrition
+
+
+# ---------------------------------------------------------------------------
+# A product beside another food: its numbers must not be scaled by the plate
+# (a 50 g bar beside a 200 ml coffee was read as 250 g of bar, 1275 kcal).
+# ---------------------------------------------------------------------------
+
+_BAR_AND_COFFEE = {
+    "foods": ["батончик", "американо"],
+    "calories": 260,
+    "protein": 4,
+    "fats": 12,
+    "carbs": 30,
+    "portion": "1 батончик (около 50 г) и 1 чашка американо (около 200 мл)",
+    "portion_grams": 250,
+}
+
+
+def test_pipeline_label_beside_coffee_reads_the_plate(monkeypatch):
+    """The real consumer: label OCR would give 520 kcal/100 g × 250 g = 1300; with a
+    coffee in the photo vision's own plate reading wins and the label is never read."""
+    import app.services.product_lookup_service as pls
+
+    async def fake_extract(image_data_url, *, telegram_id, input_ref, caption=None):
+        return await _build_signals(None, _BAR_AND_COFFEE, image_data_url)
+
+    monkeypatch.setattr(pls, "_extract_signals", fake_extract)
+    _patch_label_ocr(monkeypatch, return_value=_LABEL_PER_100G)
+    _patch_search(monkeypatch, return_value=_OFF_RESULT)
+    _patch_web_search(monkeypatch, return_value=_WEB_HIT_RESPONSE)
+
+    result = asyncio.run(
+        resolve_meal_nutrition("data:image/jpeg;base64,abc", telegram_id=None)
+    )
+
+    assert result.source == "vision"
+    assert result.nutrition["calories"] == pytest.approx(260)
+    import app.services.openai_service as ois
+
+    ois.OpenAIService.extract_nutrition_label.assert_not_called()
+    ois.OpenAIService.web_search_nutrition.assert_not_called()
+
+
+def test_pipeline_lone_product_still_takes_the_label(monkeypatch):
+    """Control: the same label on a photo of the bar alone is still used."""
+    import app.services.product_lookup_service as pls
+
+    alone = {**_BAR_AND_COFFEE, "foods": ["батончик"], "portion_grams": 50}
+
+    async def fake_extract(image_data_url, *, telegram_id, input_ref, caption=None):
+        return await _build_signals(None, alone, image_data_url)
+
+    monkeypatch.setattr(pls, "_extract_signals", fake_extract)
+    _patch_label_ocr(monkeypatch, return_value=_LABEL_PER_100G)
+    _patch_search(monkeypatch, return_value=None)
+
+    result = asyncio.run(
+        resolve_meal_nutrition("data:image/jpeg;base64,abc", telegram_id=None)
+    )
+
+    assert result.source == "label_ocr"
+    assert result.nutrition["calories"] == pytest.approx(260.0, abs=0.2)
+
+
+def test_barcode_beside_other_food_steps_aside(db_session, monkeypatch):
+    lookup = AsyncMock(return_value=_OFF_RESULT)
+    monkeypatch.setattr(
+        "app.services.product_lookup_service.OpenFoodFactsService.lookup", lookup
+    )
+    signals = ImageSignals(
+        image_data_url="data:image/jpeg;base64,abc",
+        barcode="4607195501226",
+        vision_result=_BAR_AND_COFFEE,
+        portion_grams=250.0,
+    )
+    assert asyncio.run(BarcodeOFFStrategy().resolve(signals, db_session)) is None
+    lookup.assert_not_called()
+
+
+def test_barcode_without_vision_still_resolves(db_session, monkeypatch):
+    """Control: no vision reading → no foods to count, the barcode still answers."""
+    monkeypatch.setattr(
+        "app.services.product_lookup_service.OpenFoodFactsService.lookup",
+        AsyncMock(return_value=_OFF_RESULT),
+    )
+    signals = ImageSignals(
+        image_data_url="data:image/jpeg;base64,abc",
+        barcode="4607195501226",
+        vision_result=None,
+        portion_grams=None,
+    )
+    result = asyncio.run(BarcodeOFFStrategy().resolve(signals, db_session))
+    assert result is not None and result.source == "barcode_off"
+
+
+@pytest.mark.parametrize(
+    "strategy", [NameOFFStrategy, LabelOCRStrategy, NameWebSearchStrategy]
+)
+def test_name_and_label_beside_other_food_step_aside(db_session, monkeypatch, strategy):
+    """Each would answer (the fakes return a product); none is asked."""
+    search = AsyncMock(return_value=_OFF_RESULT)
+    monkeypatch.setattr(
+        "app.services.product_lookup_service.OpenFoodFactsService.search_by_name",
+        search,
+    )
+    _patch_label_ocr(monkeypatch, return_value=_LABEL_PER_100G)
+    _patch_web_search(monkeypatch, return_value=_WEB_HIT_RESPONSE)
+    import app.services.openai_service as ois
+
+    signals = ImageSignals(
+        image_data_url="data:image/jpeg;base64,abc",
+        barcode=None,
+        vision_result=_BAR_AND_COFFEE,
+        portion_grams=250.0,
+    )
+    assert asyncio.run(strategy().resolve(signals, db_session)) is None
+    search.assert_not_called()
+    ois.OpenAIService.extract_nutrition_label.assert_not_called()
+    ois.OpenAIService.web_search_nutrition.assert_not_called()
+
+
+def test_saved_food_beside_other_food_steps_aside(db_session, monkeypatch):
+    import app.services.product_lookup_service as pls
+
+    embed = AsyncMock()
+    monkeypatch.setattr(
+        pls, "get_openai_service", lambda: SimpleNamespace(embed_text=embed)
+    )
+    signals = ImageSignals(
+        image_data_url="data:image/jpeg;base64,abc",
+        barcode=None,
+        vision_result=_BAR_AND_COFFEE,
+        portion_grams=250.0,
+        telegram_id=777,
+    )
+    from app.crud.crud_user import crud_user
+    from app.schemas.user import UserCreate
+
+    crud_user.create(db_session, obj_in=UserCreate(telegram_id=777))
+    assert asyncio.run(SavedFoodRAGStrategy().resolve(signals, db_session)) is None
+    embed.assert_not_called()

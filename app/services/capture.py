@@ -3770,6 +3770,57 @@ def _may_read_by_itself(db, meal: Meal) -> bool:
     return not crud_meal_item.live(db, meal.id)
 
 
+# A product's numbers once fitted to the whole plate: a bar beside a coffee was scaled
+# to the grams of both (the gate in product_lookup_service stops it from now on).
+PLATE_SCALED_SOURCES = ("barcode_off", "name_off", "label_ocr", "name_web", "saved_rag")
+PLATE_REREAD_TRIES = 2  # a photo that fails twice keeps its record and is let be
+_PLATE_TRIES_KEY = "plate_reread_tries"
+
+
+def plate_scaled_meals(db) -> list:
+    """Ids of the standing photo meals whose product numbers were scaled by a plate of
+    more than one food. Each is read once more; read again, its source is vision and it
+    is not found here a second time."""
+    stmt = select(Meal).where(
+        Meal.resolution_source.in_(PLATE_SCALED_SOURCES),
+        Meal.reading_status == "read",
+        Meal.deleted_at.is_(None),
+    )
+    found = []
+    for meal in db.scalars(stmt.order_by(Meal.id)):
+        signals = meal.resolution_signals or {}
+        if (signals.get(_PLATE_TRIES_KEY) or 0) >= PLATE_REREAD_TRIES:
+            continue
+        foods = signals.get("vision_foods") or []
+        if len([f for f in foods if isinstance(f, str) and f.strip()]) > 1:
+            found.append(meal.id)
+    return found
+
+
+def plate_reread(db, meal_id: int) -> Optional[Read]:
+    """The quiet 🔁 of such a meal: its own photo read anew, nobody asked for it, so no
+    line and no push. Each try is counted before the paid call; a meal that cannot be
+    read so is let be at once, so a start never finds it again."""
+    meal = db.get(Meal, meal_id)
+    if meal is None or meal.deleted_at is not None or meal.reading_status != "read":
+        return None
+    if not owner_may_receive(db, meal.id):
+        return None  # not spent: the door may open again
+    job = _anew_job(db, meal, None)
+    signals = dict(meal.resolution_signals or {})
+    tries = (signals.get(_PLATE_TRIES_KEY) or 0) + 1
+    if job is None or job.kind == TEXT or _touched(db, meal.id):
+        # Nothing of its own to read, or the person's own numbers stand: let be.
+        tries = PLATE_REREAD_TRIES
+        job = None
+    signals[_PLATE_TRIES_KEY] = tries
+    meal.resolution_signals = signals
+    db.commit()
+    if job is None:
+        return None
+    return replace(job, unsent=False, automatic=True)
+
+
 def pending_meals(db) -> list:
     """A draft too: a restart keeps it, and no line of its stays on «читаю»."""
     stmt = select(Meal.id).where(

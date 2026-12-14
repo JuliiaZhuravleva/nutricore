@@ -386,6 +386,8 @@ class BarcodeOFFStrategy(ResolutionStrategy):
     ) -> Optional[ResolutionResult]:
         if not signals.barcode:
             return None
+        if _beside_other_food(signals, "BarcodeOFFStrategy"):
+            return None
 
         started = time.perf_counter()
         try:
@@ -446,11 +448,32 @@ class BarcodeOFFStrategy(ResolutionStrategy):
         )
 
 
-# A name search only makes sense for a *packaged* single product. A plate with
-# several distinct foods would match some arbitrary packaged item at medium
-# confidence, so above this many vision foods we skip name search and let vision
-# handle the plate (honest low confidence beats a confident-wrong medium).
-_NAME_SEARCH_MAX_FOODS = 2
+# A product's numbers (barcode, name search, label, web) only fit a photo of that
+# product alone. They are scaled by the vision portion, and the vision portion is
+# the whole plate: a 50 g bar beside a 200 ml coffee was scaled to 250 g of bar and
+# read 1275 kcal. So with a second food in the photo every product strategy steps
+# aside and vision reads the plate (honest low confidence beats a confident-wrong
+# medium). A bare name search on several foods would also match an arbitrary item.
+_NAME_SEARCH_MAX_FOODS = 1
+
+
+def _vision_foods(signals: "ImageSignals") -> list:
+    vision = signals.vision_result or {}
+    return [f for f in (vision.get("foods") or []) if isinstance(f, str) and f.strip()]
+
+
+def _beside_other_food(signals: "ImageSignals", source: str) -> bool:
+    """True when the photo shows more than one food: the product's numbers would be
+    scaled by the whole plate's grams."""
+    count = len(_vision_foods(signals))
+    if count > _NAME_SEARCH_MAX_FOODS:
+        logger.info(
+            "%s: %d foods in the photo — the product is not alone, vision reads it",
+            source,
+            count,
+        )
+        return True
+    return False
 
 
 class NameOFFStrategy(ResolutionStrategy):
@@ -1139,6 +1162,10 @@ class SavedFoodRAGStrategy(ResolutionStrategy):
     ) -> Optional[ResolutionResult]:
         # Resolve telegram_id → internal DB user_id (mandatory for user-scoped ANN).
         if signals.telegram_id is None:
+            return None
+        # A saved food is scaled by the portion like a product: beside another food
+        # the portion is the plate's, not the food's.
+        if _beside_other_food(signals, "SavedFoodRAGStrategy"):
             return None
         user = crud_user.get_by_telegram_id(db, telegram_id=signals.telegram_id)
         if user is None:
