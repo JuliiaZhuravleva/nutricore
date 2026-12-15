@@ -119,8 +119,12 @@ A «Да» answer alone is too rare to define full days (most mornings go unansw
   reminder chip records it, and `time_source="reminder"` (a day the bot asked about).
 - In `resolution_signals`: `morning_answer_id`, next to the `dish_ids` that `save_exact`
   writes.
-- A double tap is guarded the way `favorites.just_logged` guards one: the same answer row and
-  the same mask within a minute → no second meal.
+- **One record per answer**, until it is undone. A second «Записать» (a double tap, or a
+  tick or write from the keyboard Telegram still showed before «Записано» replaced it)
+  finds the live meal of that row and shows it again instead of writing a second one. A
+  time window would not catch the stale keyboard.
+- The «✓ Записано» message holds its meal, as a ⭐ from a reminder does
+  (`capture.tapped`): a reply to it is about that meal. After ↩️ Отменить it holds none.
 
 ## 5. Data
 
@@ -160,7 +164,7 @@ A «Да» answer alone is too rare to define full days (most mornings go unansw
 2. **S2 — the screen and the record**, in `morning.py` plus the migration:
    - tick, record, undo and ✅ ОК;
    - ✏️ Изменить ответ to «Да» hides the list;
-   - the double-tap guard;
+   - one record per answer (double tap, stale keyboard), and the reply link;
    - the record lands on the right local day for a non-Tbilisi zone;
    - the 7-day averages, as a control: a «Почти нет» day stays out after a record.
    - Then a sim walk (`scripts/sim.sh`) of all three screens, and ux-fresh-eyes on the real
@@ -180,3 +184,8 @@ A «Да» answer alone is too rare to define full days (most mornings go unansw
 - «✏️ Изменить ответ» under the list reads to some as «edit the ticks»; it changes the
   answer. Stage-6 copy (`с пометкой`, `считается как обычно`) was called stiff; only the
   «Да или частично — тоже» line, which all four viewers stumbled on, was rewritten here.
+- ↩️ Отменить removes the whole meal even if it was changed in the diary after the record
+  (a dish added, the day moved). The other undos compare the meal with its state at the
+  time; this one checks only whose it is and which answer made it.
+- The median that judges an unanswered day counts only meals with at least one saved dish.
+  It ranks dishes; it does not decide what is written.

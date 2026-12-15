@@ -112,7 +112,6 @@ UNDO_TOAST = "Отменено"
 UNDONE_TOAST = "Эта запись уже отменена"
 TICK = "✅ "
 NAME_MAX = 28  # one dish a row; Telegram cuts a longer label with «…» anyway
-AGAIN_WITHIN = timedelta(minutes=1)  # a second «Записать» this soon is the same tap
 
 _WEEKDAYS_ACCUSATIVE = (
     "понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье",
@@ -287,21 +286,6 @@ def _written_view(row: MorningAnswer, meal: Meal, mask: int) -> Screen:
     return Screen(text, InlineKeyboardMarkup(rows), meal_id=meal.id, view=None)
 
 
-def _same_tap(db, row: MorningAnswer, dish_ids: list, now: datetime) -> Meal | None:
-    """A meal this row wrote a moment ago from the same dishes: a double tap."""
-    stmt = select(Meal).where(
-        Meal.user_id == row.user_id,
-        Meal.deleted_at.is_(None),
-        Meal.resolution_source == meal_items.EXACT_NAME_SOURCE,
-        Meal.sent_at >= (now - AGAIN_WITHIN).astimezone(UTC),
-    )
-    for meal in db.scalars(stmt):
-        signals = meal.resolution_signals or {}
-        if signals.get(USUAL_KEY) == row.id and signals.get("dish_ids") == dish_ids:
-            return meal
-    return None
-
-
 def _stopped_view(row: MorningAnswer, evening_on: bool = True) -> Screen:
     rows = [ok_row(), [_btn(RETURN_LABEL, f"r:{row.id}")]]
     text = STOPPED if evening_on else STOPPED_NO_EVENING
@@ -345,19 +329,38 @@ def _mask(t, data: str, row: MorningAnswer, raw: str) -> int:
     return mask
 
 
+def _written(db, row: MorningAnswer) -> Meal | None:
+    """The live meal this row's list recorded: one per answer, until it is undone. A
+    second «Записать», a double tap or a stale keyboard's, finds it and writes none."""
+    stmt = select(Meal).where(
+        Meal.user_id == row.user_id,
+        Meal.deleted_at.is_(None),
+        Meal.resolution_source == meal_items.EXACT_NAME_SOURCE,
+        Meal.sent_at >= row.sent_at,  # written after the question went out
+    )
+    for meal in db.scalars(stmt):
+        if (meal.resolution_signals or {}).get(USUAL_KEY) == row.id:
+            return meal
+    return None
+
+
 def _v_tick(t, data: str, rid: str, raw: str) -> Screen:
     row = _own_row(t, data, rid)
-    return replace(answered_view(row, t.db, _mask(t, data, row, raw)), toast="")
+    mask = _mask(t, data, row, raw)
+    meal = _written(t.db, row)
+    if meal is not None:  # a tap from the keyboard before «Записано» replaced it
+        return replace(_written_view(row, meal, mask), toast="")
+    return replace(answered_view(row, t.db, mask), toast="")
 
 
 def _v_write(t, data: str, rid: str, raw: str) -> Screen:
     row = _own_row(t, data, rid)
     mask = _mask(t, data, row, raw)
     dishes = _ticked(t.db, row, mask)
-    if not dishes:
+    if not dishes:  # every ticked dish was hidden or merged since the list was drawn
+        logger.info("morning: row %s ticked dishes all gone, nothing written", row.id)
         return replace(answered_view(row, t.db, 0), toast="")
-    dish_ids = [dish.id for dish in dishes]
-    meal = _same_tap(t.db, row, dish_ids, t.now)
+    meal = _written(t.db, row)
     if meal is None:
         from app.services import reminders  # reminders imports this module
 
@@ -388,7 +391,10 @@ def _v_undo(t, data: str, rid: str, mid: str, raw: str) -> Screen:
         return _unknown(t, data)
     if meal.deleted_at is not None:
         return replace(answered_view(row, t.db, mask), toast=UNDONE_TOAST)
-    meal_items.delete_meal(t.db, t.user.id, meal.id)  # soft, as every delete
+    gone = meal_items.delete_meal(t.db, t.user.id, meal.id)  # soft, as every delete
+    if gone.status == meal_items.STALE:  # it vanished between the two reads
+        logger.warning("morning: undo found meal %s gone", meal.id)
+        return replace(answered_view(row, t.db, mask), toast=UNDONE_TOAST)
     return replace(answered_view(row, t.db, mask), toast=UNDO_TOAST)
 
 

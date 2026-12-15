@@ -473,7 +473,7 @@ def test_little_stays_out_of_the_averages_after_a_record(db):
 
 
 @BACKENDS
-def test_a_second_write_tap_at_once_records_nothing_more(db):
+def test_one_answer_records_once_until_its_record_is_undone(db):
     row = _ready(db)
     screen = _tap(db, f"mq:a:{row.id}:part")
     screen = _tap(db, _data(screen, "кефир"))
@@ -481,11 +481,28 @@ def test_a_second_write_tap_at_once_records_nothing_more(db):
     first = _tap(db, write)
     again = _tap(db, write, now=AT_10 + timedelta(seconds=5))
     assert len(_usual_meals(db)) == 1 and again.meal_id == first.meal_id
-    _tap(db, write, now=AT_10 + timedelta(minutes=2))
-    assert len(_usual_meals(db)) == 2  # the control: a minute on, it is a new tap
+    later = _tap(db, write, now=AT_10 + timedelta(minutes=30))
+    assert len(_usual_meals(db)) == 1 and later.meal_id == first.meal_id
+    _tap(db, _data(first, "↩️ Отменить"))
+    assert _usual_meals(db) == []
+    _tap(db, write, now=AT_10 + timedelta(minutes=31))
+    assert len(_usual_meals(db)) == 1  # the control: once undone, it records anew
 
 
-@BACKENDS
+def test_a_stale_keyboard_cannot_write_a_second_record(db):
+    """Taps from the list Telegram still showed while «Записано» was on its way."""
+    row = _ready(db)
+    screen = _tap(db, f"mq:a:{row.id}:part")
+    one = _tap(db, _data(screen, "кефир"))
+    stale_tick = _data(one, "овсянка")  # would tick a second dish
+    written = _tap(db, _data(one, "➕ Записать (1)"))
+    two = _tap(db, stale_tick)
+    assert two.text == written.text and "↩️ Отменить" in _labels(two)
+    assert not any(label.startswith("➕") for label in _labels(two))
+    both = _tap(db, f"mq:w:{row.id}:{int(stale_tick.split(':')[-1], 16):x}")
+    assert len(_usual_meals(db)) == 1 and both.meal_id == written.meal_id
+
+
 def test_undo_deletes_the_record_and_brings_back_the_ticks(db):
     row = _ready(db)
     screen = _tap(db, f"mq:a:{row.id}:part")
@@ -497,6 +514,22 @@ def test_undo_deletes_the_record_and_brings_back_the_ticks(db):
     assert "✅ кефир" in _labels(back) and "➕ Записать (1)" in _labels(back)
     again = _tap(db, _data(written, "↩️ Отменить"))
     assert again.toast == "Эта запись уже отменена"
+
+
+def test_an_undo_that_finds_the_record_gone_says_so(db, monkeypatch, caplog):
+    """A race between the guard's read and the delete: no «Отменено» for nothing."""
+    from app.services import meal_items
+
+    row = _ready(db)
+    screen = _tap(db, f"mq:a:{row.id}:part")
+    written = _tap(db, _data(_tap(db, _data(screen, "кефир")), "➕ Записать (1)"))
+    monkeypatch.setattr(
+        meal_items, "delete_meal", lambda *a: meal_items.Change(meal_items.STALE)
+    )
+    with caplog.at_level("WARNING"):
+        back = _tap(db, _data(written, "↩️ Отменить"))
+    assert back.toast == "Эта запись уже отменена"
+    assert "undo found meal" in caplog.text
 
 
 def test_the_record_is_on_a_non_tbilisi_persons_own_day(db):
@@ -565,3 +598,52 @@ def test_the_words_are_neutral_and_short(db):
 
 def test_usual_dish_is_a_plain_pair():
     assert UsualDish(1, "кефир") == UsualDish(1, "кефир")
+
+
+def test_the_written_message_holds_its_meal_for_a_reply(db, factory, monkeypatch):
+    """Through the real callback: a reply to «Записано» means that meal, and after
+    ↩️ Отменить it no longer does."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.models.meal_message import MealMessage
+    from app.services import telegram as tg
+
+    monkeypatch.setattr(settings, "BOT_ACCESS_MODE", "open", raising=False)
+    monkeypatch.setattr(settings, "TELEGRAM_ADMIN_IDS", "1")
+    monkeypatch.setattr(tg, "SessionLocal", factory)
+    row = _ready(db)
+    screen = _tap(db, f"mq:a:{row.id}:part")
+    write = _data(_tap(db, _data(screen, "кефир")), "➕ Записать (1)")
+
+    def press(data):
+        query = SimpleNamespace(
+            data=data,
+            message=SimpleNamespace(message_id=700, chat_id=42),
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(),
+        )
+        update = SimpleNamespace(
+            callback_query=query, effective_user=SimpleNamespace(id=42)
+        )
+        asyncio.run(tg.morning_callback(update, SimpleNamespace()))
+        return query
+
+    query = press(write)
+    assert query.edit_message_text.await_args.args[0].startswith("✓ Записано")
+    (meal,) = _usual_meals(db)
+    db.expire_all()
+    mapped = db.query(MealMessage).filter_by(chat_id=42, message_id=700).all()
+    assert [m.meal_id for m in mapped] == [meal.id]
+    undo = next(
+        b.callback_data
+        for r in query.edit_message_text.await_args.kwargs[
+            "reply_markup"
+        ].inline_keyboard
+        for b in r
+        if b.text == "↩️ Отменить"
+    )
+    press(undo)
+    db.expire_all()
+    assert db.query(MealMessage).filter_by(chat_id=42, message_id=700).all() == []

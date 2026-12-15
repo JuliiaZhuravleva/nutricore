@@ -2667,11 +2667,17 @@ async def reminders_callback(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 async def morning_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """A tap on the ☀️ morning question (``mq:…``): the same message becomes the next
-    screen, and the callback is answered empty (D14: no «Принято» toast)."""
-    message_id = getattr(update.callback_query.message, "message_id", None)
+    screen, and the callback is answered empty (D14: no «Принято» toast). The usual
+    foods it records make the message hold that meal, as a ⭐ from a reminder does."""
+    message = update.callback_query.message
+    message_id = getattr(message, "message_id", None)
+    chat_id = getattr(message, "chat_id", None)
 
     def handle(db, telegram_id: int, data: str):
-        return morning.handle_callback(db, telegram_id, data, message_id=message_id)
+        screen = morning.handle_callback(db, telegram_id, data, message_id=message_id)
+        if screen.text:
+            capture.tapped(db, chat_id, message_id, screen)
+        return screen
 
     await _screen_callback(update, handle, TERM_ENDED, "Morning")
 
