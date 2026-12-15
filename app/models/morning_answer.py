@@ -1,6 +1,7 @@
 import datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Column,
     Date,
@@ -39,6 +40,9 @@ class MorningAnswer(Base, BaseClass):
     status = Column(String(8), nullable=False)  # claimed, sent, maybe, blocked
     answer = Column(String(8), nullable=True)  # all, part, little
     answered_at = Column(DateTime(timezone=True), nullable=True)
+    # The ☀️ list of usual foods: dish ids in the order shown, fixed the first time it
+    # is drawn, so the ticks in the buttons keep naming the same dishes. Null: none.
+    suggested = Column(JSON, nullable=True)
     created_at = Column(
         DateTime(timezone=True), default=lambda: datetime.datetime.now(UTC)
     )

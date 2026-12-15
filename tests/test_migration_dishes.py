@@ -135,7 +135,8 @@ def test_it_stands_on_the_edits_migration_and_one_head_follows():
     assert module.revision == "a7b8c9d0e1f2"
     assert module.down_revision == "f6a7b8c9d0e1"
     chain = _chain()
-    assert _heads(chain) == ["a7c1e9d3b5f2"]  # the tidy-up's form sits on top
+    assert _heads(chain) == ["b8d2f4a6c1e3"]  # stage 7's usual foods sit on top
+    assert chain["b8d2f4a6c1e3"][0] == ("a7c1e9d3b5f2",)
     assert chain["a7c1e9d3b5f2"][0] == ("c3d7f9a1b5e2",)
     assert chain["c3d7f9a1b5e2"][0] == ("e2f6b8c1d3a5",)
     assert chain["e2f6b8c1d3a5"][0] == ("d1e5a7b0c2f4",)
@@ -149,6 +150,7 @@ def test_it_stands_on_the_edits_migration_and_one_head_follows():
     assert chain["c9d0e1f2a3b4"][0] == ("b8c9d0e1f2a3",)
     assert chain["b8c9d0e1f2a3"][0] == ("a7b8c9d0e1f2",)
     # Known-positive: the check would have seen the old head as a head without it.
+    del chain["b8d2f4a6c1e3"]
     del chain["a7c1e9d3b5f2"]
     del chain["c3d7f9a1b5e2"]
     del chain["e2f6b8c1d3a5"]

@@ -15,12 +15,20 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
 
 import pytest
 
 from app.services import explain_screen as explain
-from app.services import feedback_screen, food_lists, reminders, welcome_screen
+from app.services import (
+    feedback_screen,
+    food_lists,
+    morning,
+    reminders,
+    usual_foods,
+    welcome_screen,
+)
 
 PROSE = 160
 LINE = 130
@@ -99,6 +107,16 @@ def _screens():
     )
     push = "\n".join([reminders.EVENING_TITLE, reminders._FIRST, footnote])
     yield "reminders:push", push
+    # stage 7: the ☀️ answer with the usual foods under it, and what a record wrote
+    for code in ("part", "little"):
+        row = SimpleNamespace(id=1, day=date(2026, 11, 10), answer=code)
+        ask = morning.USUAL_ASK.format(day=morning._on_day(row.day))
+        yield f"morning:usual:{code}", morning._saved_text(row) + "\n\n" + ask
+    names = [
+        "салат из свежих овощей с оливковым маслом и сыром"
+    ] * usual_foods.MAX_SHOWN
+    meal = SimpleNamespace(id=1, description="", nutrients={"foods": names})
+    yield "morning:written", morning._written_view(row, meal, 1).text
 
 
 @pytest.mark.parametrize("name,text", list(_screens()), ids=lambda v: str(v)[:30])

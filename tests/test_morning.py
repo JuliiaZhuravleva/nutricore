@@ -258,7 +258,7 @@ def test_it_goes_once_silently_with_the_exact_text(db):
     assert kw["text"] == (
         "☀️ <b>Записи за вчера, вт 10 ноября</b>\n"
         "Вчерашняя еда вся в записях?\n"
-        "Можно не отвечать — тогда день считается как обычно. Да или частично — тоже.\n"
+        "Если ответить «да», «частично» или промолчать, день посчитаю как обычно.\n"
         "Почти нет — вторник не войдёт в средние за 7 дней, а в итогах будет с пометкой."
     )
     row = crud_morning_answer.for_day(db, 1, YESTERDAY)
@@ -430,11 +430,13 @@ def test_an_answer_edits_the_message_with_the_d14_text(db, code, said, usual):
     row = _asked(db)
     screen = _tap(db, f"mq:a:{row.id}:{code}")
     if usual:
-        assert screen.text == f"✓ Ответ сохранён: {said}. Вторник считается как обычно."
+        assert (
+            screen.text == f"✓ Ответ сохранён: {said}.\nВторник считается как обычно."
+        )
     else:
         assert screen.text == (
-            "✓ Ответ сохранён: почти нет. Вторник не войдёт в средние за 7 дней, "
-            "а в итогах будет с пометкой. Записи за него остаются в дневнике."
+            "✓ Ответ сохранён: почти нет.\nВторник не войдёт в средние за 7 дней, "
+            "а в итогах будет с пометкой.\nЗаписи за него остаются в дневнике."
         )
     assert not screen.toast  # an empty answer(): no «Принято» toast
     assert _labels(screen.markup) == ["✅ ОК", "✏️ Изменить ответ"]
@@ -458,10 +460,10 @@ def test_change_brings_the_three_answers_back_and_a_new_answer_replaces(db):
 def test_change_on_an_answered_question_says_what_is_kept(db):
     row = _asked(db)
     first = _tap(db, f"mq:c:{row.id}")  # never answered: the question as sent
-    assert "Можно не отвечать" in first.text
+    assert "или промолчать" in first.text
     _tap(db, f"mq:a:{row.id}:little")
     again = _tap(db, f"mq:c:{row.id}").text
-    assert "Можно не отвечать" not in again
+    assert "или промолчать" not in again
     assert "Сейчас в ответе: почти нет. Он остаётся, пока не выбран другой." in again
     assert "Да или частично — день считается как обычно." in again
     assert "Почти нет — вторник не войдёт в средние за 7 дней" in again

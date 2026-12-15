@@ -971,8 +971,15 @@ def save_exact(
     meal_time: datetime,
     meal_type: Optional[str] = None,
     draft: bool = False,
+    sent_at: Optional[datetime] = None,
+    time_precision: Optional[str] = None,
+    time_source: Optional[str] = None,
+    extra_signals: Optional[dict] = None,
 ) -> Meal:
-    """The meal the named dishes make, with no model call and final at once."""
+    """The meal the named dishes make, with no model call and final at once.
+
+    ``time_precision`` / ``time_source``: a day without a clock, as the ☀️ morning
+    list writes it; absent, the meal is at ``meal_time`` as sent."""
 
     def write() -> Meal:
         one_dish = len(dishes) == 1
@@ -1003,6 +1010,9 @@ def save_exact(
                 description=", ".join(names),
                 meal_time=meal_time,
                 meal_type=meal_type,
+                **({"sent_at": sent_at} if sent_at else {}),
+                **({"time_precision": time_precision} if time_precision else {}),
+                **({"time_source": time_source} if time_source else {}),
                 **totals,
                 nutrients={
                     "foods": names,
@@ -1014,6 +1024,7 @@ def save_exact(
                 resolution_signals={
                     "dish_ids": [dish.id for dish in dishes],
                     "numbers_unverified": unverified,
+                    **(extra_signals or {}),
                 },
                 numbers_basis="items" if known else "none",
             ),
