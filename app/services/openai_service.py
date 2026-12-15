@@ -463,7 +463,10 @@ class OpenAIService:
             "portion": string,            # the eaten portion, human-readable
             "portion_grams": float|null,  # the SAME portion in absolute grams,
                                           # null if you cannot estimate it
-            "food_items": list[{"name": str, "groups": list[str], "amount": str|null}]
+            "food_items": list[{"name": str, "groups": list[str], "amount": str|null}],
+            "seen": string|null           # one short sentence, in Russian, of what
+                                          # the photo shows: the food as it lies, a
+                                          # pack or label, what is beside it
         }
 
         All macro numbers are ABSOLUTE for the amount actually eaten — never per 100g.

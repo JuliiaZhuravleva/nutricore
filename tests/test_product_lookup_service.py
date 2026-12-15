@@ -2881,3 +2881,82 @@ def test_saved_food_beside_other_food_steps_aside(db_session, monkeypatch):
     crud_user.create(db_session, obj_in=UserCreate(telegram_id=777))
     assert asyncio.run(SavedFoodRAGStrategy().resolve(signals, db_session)) is None
     embed.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# 12-04: the source data stays with the meal for good
+# ---------------------------------------------------------------------------
+
+
+def _pipeline_with_vision(monkeypatch, vision):
+    import app.services.product_lookup_service as pls
+
+    async def fake_extract(image_data_url, *, telegram_id, input_ref, caption=None):
+        return await _build_signals("4607195501226", vision, image_data_url)
+
+    monkeypatch.setattr(pls, "_extract_signals", fake_extract)
+    monkeypatch.setattr(
+        "app.services.product_lookup_service.OpenFoodFactsService.lookup",
+        AsyncMock(return_value=_OFF_RESULT),
+    )
+    return asyncio.run(
+        resolve_meal_nutrition("data:image/jpeg;base64,abc", telegram_id=42)
+    )
+
+
+def test_the_photo_sentence_stays_with_whichever_strategy_wins(monkeypatch):
+    seen = "  Пачка чипсов\n на столе,  рядом стакан колы. " + "х" * 400
+    result = _pipeline_with_vision(monkeypatch, {**_NUTRITION, "seen": seen})
+    # a database hit wins, and the photo's sentence is kept all the same
+    assert result.source == "barcode_off"
+    kept = result.signals["photo_seen"]
+    assert kept.startswith("Пачка чипсов на столе, рядом стакан колы.")
+    assert len(kept) == 240
+
+
+@pytest.mark.parametrize("seen", [None, "", "   ", 7, ["пачка"]])
+def test_no_sentence_or_a_wrong_one_keeps_nothing(monkeypatch, seen):
+    result = _pipeline_with_vision(monkeypatch, {**_NUTRITION, "seen": seen})
+    assert result.source == "barcode_off"
+    assert "photo_seen" not in result.signals
+
+
+def test_the_web_numbers_stay_when_the_database_wins(db_session, monkeypatch):
+    _patch_web_search(monkeypatch, return_value=_WEB_HIT_RESPONSE)
+    monkeypatch.setattr(
+        "app.services.product_lookup_service.OpenFoodFactsService.search_by_name",
+        AsyncMock(return_value=_OFF_RESULT),
+    )
+    signals = ImageSignals(
+        image_data_url="data:image/jpeg;base64,abc",
+        barcode=None,
+        vision_result=_SINGLE_FOOD,
+        portion_grams=150.0,
+    )
+    result = asyncio.run(NameWebSearchStrategy().resolve(signals, db_session))
+    assert result.confidence_tier == "medium"
+    assert result.signals["web_prose_macros"] == {
+        "calories": 520.0,
+        "protein": 5.5,
+        "fats": 31.0,
+        "carbs": 53.0,
+    }
+
+
+def test_a_web_answer_without_numbers_keeps_no_numbers(db_session, monkeypatch):
+    _patch_web_search(
+        monkeypatch, return_value=json.dumps({"identification": "Pringles Original"})
+    )
+    monkeypatch.setattr(
+        "app.services.product_lookup_service.OpenFoodFactsService.search_by_name",
+        AsyncMock(return_value=_OFF_RESULT),
+    )
+    signals = ImageSignals(
+        image_data_url="data:image/jpeg;base64,abc",
+        barcode=None,
+        vision_result=_SINGLE_FOOD,
+        portion_grams=150.0,
+    )
+    result = asyncio.run(NameWebSearchStrategy().resolve(signals, db_session))
+    assert result.confidence_tier == "medium"
+    assert "web_prose_macros" not in result.signals
