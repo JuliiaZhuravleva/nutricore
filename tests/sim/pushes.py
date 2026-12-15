@@ -23,9 +23,16 @@ async def _reminders(db, bot, now) -> dict:
     return await reminder_push.run(db, bot, now)
 
 
+async def _morning(db, bot, now) -> dict:
+    from app.services import morning_push
+
+    return await morning_push.run(db, bot, now)
+
+
 PUSHES = {
     "week card": _week_card,
     "reminders": _reminders,
+    "morning question": _morning,
 }
 
 BEAT_MINUTES = 15  # how often beat runs them (celery_app.py: crontab(minute="*/15"))

@@ -746,14 +746,15 @@ def _ids(path):
 
 
 def test_the_migration_chains_on_the_single_head():
-    """Its parent exists and nothing else sits on that parent: one head, this one."""
+    """Its parent exists and nothing else sits on that parent; on it sits only stage 7's
+    usual foods, so the chain stays one line."""
     mine, parent = _ids(_MIGRATION)
     others = [
         _ids(p) for p in (ROOT / "alembic" / "versions").glob("*.py") if p != _MIGRATION
     ]
     assert parent in {rev for rev, _ in others}
     assert [rev for rev, down in others if down == parent] == []
-    assert [rev for rev, down in others if down == mine] == []
+    assert [rev for rev, down in others if down == mine] == ["b8d2f4a6c1e3"]
 
 
 # --- the fallback when the widget cannot be drawn ----------------------------------------

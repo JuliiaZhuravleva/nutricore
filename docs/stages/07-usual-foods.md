@@ -1,7 +1,8 @@
-# Stage 7 — «Может, было что-то из обычного?» (usual foods for a day recorded in part)
+# Stage 7 — «Может, было что-то из привычного?» (usual foods for a day recorded in part)
 
-Status: **plan, not built** (2026-12-14). The owner chose where it lives: inside the ☀️
-morning question, after the answer «✍️ Частично» or «✋ Почти нет» (stage 6, D10–D14).
+Status: **built** (2026-12-15) on `feat/morning-usual-foods`. The owner chose where it
+lives: inside the ☀️ morning question, after the answer «✍️ Частично» or «✋ Почти нет»
+(stage 6, D10–D14). The owner took the planned answers to Q1–Q3 (§8).
 
 ## 1. What it is
 
@@ -22,7 +23,8 @@ request is a possible later step, not planned.
 ```
 ☀️ Записи за вчера, пн 14 декабря
 Вчерашняя еда вся в записях?
-…
+Если ответить «да», «частично» или промолчать, день посчитаю как обычно.
+Почти нет — понедельник не войдёт в средние за 7 дней, а в итогах будет с пометкой.
 [👍 Да] [✍️ Частично] [✋ Почти нет]
 [✖ Не спрашивать утром]
 ```
@@ -30,29 +32,35 @@ request is a possible later step, not planned.
 Tap «✍️ Частично» (or «✋ Почти нет») → the same message, edited:
 
 ```
-✓ Ответ сохранён: частично. Понедельник считается как обычно.
+✓ Ответ сохранён: частично.
+Понедельник считается как обычно.
 
-Может, было что-то из обычного? Отмеченное запишу на понедельник, без времени.
+Может, было что-то из привычного? Отмеченное запишу на понедельник, без времени.
 [овсянка с бананом]
-[✓ кофе с молоком]
+[✅ кофе с молоком]
 [творог 5%]
 [суп чечевичный]
-[✓ яблоко]
+[✅ яблоко]
 [хлеб цельнозерновой]
-[✅ Записать (2)]
-[✅ ОК] [✏️ Изменить ответ]
+[➕ Записать (2)]
+[✏️ Изменить ответ]
 ```
+
+With nothing ticked, «✅ ОК» stands where «➕ Записать» would be.
 
 - One dish per row: the names are too long for three per row (≈12 characters before
   Telegram cuts them with «…»). A name longer than 28 characters is cut by us at a word.
-- A tap ticks or unticks a dish: «✓ » in front of it, same message, an empty callback
+- A tap ticks or unticks a dish: «✅ » in front of it, same message, an empty callback
   answer.
-- «✅ Записать (N)» shows only when N ≥ 1. With nothing ticked, the row is not there.
-- «✅ ОК» closes it: the list goes and the answer stays, as today.
+- «➕ Записать (N)» shows only when N ≥ 1, and then «✅ ОК» is not there. Fresh eyes, 4 of 4
+  viewers: beside «✅ Записать» the «✅ ОК» read as «confirm», and a tap on it would have
+  closed the message and dropped the ticks unseen. The marks are the drawn set's
+  (`test_emoji_set.py`): ✅ for a tick, ➕ for «Записать».
+- «✅ ОК» (nothing ticked) closes it: the list goes and the answer stays, as today.
 - Fewer than 3 dishes to offer → no list and no line: the answer screen stays as it is now.
 - «👍 Да» and no answer → no list.
 
-Tap «✅ Записать (2)» → the same message:
+Tap «➕ Записать (2)» → the same message:
 
 ```
 ✓ Записано на понедельник, без времени:
@@ -90,8 +98,9 @@ From the owner's words: rather what turns up on days recorded more fully than fr
 - **Too few** (fewer than 3 kept): fill from all days in the window, at least 2 days each.
   Still fewer than 3 → no list.
 - **At most 6.**
-- **The portion:** the numbers and grams of the dish's latest use, as a ⭐ copies its stored
-  numbers. A ⭐ dish uses `star_meal_fields`, so the person's corrections win.
+- **The portion:** `meal_items.dish_portion`, as every dish written by name: the dish's
+  usual portion, else its latest item's own numbers, else its source meal. A dish with no
+  numbers is left out of the list.
 - **Order** is fixed when the list is first shown, and stored (§5). A tick never reorders it.
 
 Why not ⭐ alone: ⭐ holds what someone thought to save, not what they eat. Why full days:
@@ -104,12 +113,12 @@ A «Да» answer alone is too rare to define full days (most mornings go unansw
 
 - **One meal for one «Записать»**, with N items. The diary shows one entry; the undo removes
   one entry.
-- The meal is dated on the day asked about, with `time_precision` «day» and no clock, as a
-  reminder chip records it.
-- `time_source = "morning"`, `resolution_source = "usual"`. In `resolution_signals`: the
-  morning answer id, and each item's source dish and copied grams.
-- The description joins the names: «кофе с молоком, яблоко».
-- Numbers per item: `numbers_source="dish"`, as `favorites.log_at`. Totals are the sum.
+- Written by `meal_items.save_exact`, the path every dish named exactly takes
+  (`resolution_source="exact_name"`), so items, numbers and totals are the same as there.
+- The meal is dated at noon of the day asked about, `time_precision="day_only"`, as a
+  reminder chip records it, and `time_source="reminder"` (a day the bot asked about).
+- In `resolution_signals`: `morning_answer_id`, next to the `dish_ids` that `save_exact`
+  writes.
 - A double tap is guarded the way `favorites.just_logged` guards one: the same answer row and
   the same mask within a minute → no second meal.
 
@@ -118,7 +127,8 @@ A «Да» answer alone is too rare to define full days (most mornings go unansw
 - `morning_answers.suggested` (JSON, nullable): the dish ids in the order shown, written once,
   the first time the list is drawn. One small migration (one head).
 - The ticks travel in the callback data as a hex mask, as `dish_tidy_screen` does:
-  `mq:t:<row>:<mask>` (tick), `mq:w:<row>:<mask>` (record), `mq:u:<row>:<mask>` (undo). Six
+  `mq:t:<row>:<mask>` (tick), `mq:w:<row>:<mask>` (record), `mq:u:<row>:<meal>:<mask>`
+  (undo). Six
   dishes need one hex character for the mask, so the data stays far under 64 bytes.
 - The meal that a «Записать» made is found by `resolution_signals.morning_answer_id`. No
   second column.
@@ -126,7 +136,7 @@ A «Да» answer alone is too rare to define full days (most mornings go unansw
 ## 6. Rules it keeps
 
 - No paid call. Nothing that is sent or tapped makes a request to a model.
-- Gender-neutral copy: «Может, было что-то из обычного?», never «ел» or «ела».
+- Gender-neutral copy: «Может, было что-то из привычного?», never «ел» or «ела».
 - No count of what is missing, no «only», no kcal on these screens.
 - Another person's row → the existing «not yours» answer (`_own_row`).
 - A stale message (a day older than 7) → records still work. Its day is in the text, so
@@ -157,9 +167,16 @@ A «Да» answer alone is too rare to define full days (most mornings go unansw
      messages. The three screens go on the `test_no_wall_of_text.py` list.
 3. **Release** via `nutricore-release`; a NEWS item only with the owner's OK on the text.
 
-## 8. Open, for the owner
+## 8. Decided with the owner (2026-12-15)
 
-- **Q1.** Does «✋ Почти нет» stay as answered after something is recorded? Planned: yes, the
-  answer is the person's; ✏️ changes it.
-- **Q2.** Six dishes, or fewer? Planned: six; fewer than three → nothing.
-- **Q3.** The portion: the latest use (planned) or the usual one (the median grams)?
+- **Q1.** «✋ Почти нет» stays as answered after something is recorded; ✏️ changes it.
+- **Q2.** Up to six dishes; fewer than three → nothing.
+- **Q3.** The portion as last time, through `dish_portion` (§3).
+
+## 9. Left for later
+
+- Three of four viewers in the last round: ticks without «Записать» can feel done. Nothing is lost (the
+  ticks stay in the message), so it stays as is.
+- «✏️ Изменить ответ» under the list reads to some as «edit the ticks»; it changes the
+  answer. Stage-6 copy (`с пометкой`, `считается как обычно`) was called stiff; only the
+  «Да или частично — тоже» line, which all four viewers stumbled on, was rewritten here.

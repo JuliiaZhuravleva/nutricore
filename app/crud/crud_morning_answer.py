@@ -43,6 +43,18 @@ class CRUDMorningAnswer:
             return None
         return row
 
+    def answers_between(
+        self, db: Session, user_id: int, first: datetime.date, last: datetime.date
+    ) -> dict:
+        """Day → what was answered about it, for the days in ``first``..``last``."""
+        stmt = select(MorningAnswer.day, MorningAnswer.answer).where(
+            MorningAnswer.user_id == user_id,
+            MorningAnswer.day >= first,
+            MorningAnswer.day <= last,
+            MorningAnswer.answer.is_not(None),
+        )
+        return {day: answer for day, answer in db.execute(stmt)}
+
     def previous(
         self, db: Session, user_id: int, before_id: int
     ) -> MorningAnswer | None:

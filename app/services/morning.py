@@ -5,6 +5,9 @@
     an answer → the same message: «✓ Ответ сохранён: …», [✅ ОК] / [✏️ Изменить ответ]
     ✏️ → the three answers again, on the same message
     ✖ → off for this person: [✅ ОК] / [☀️ Вернуть вопрос]; ☀️ → on again
+    «Частично» / «Почти нет» → under the answer, up to six usual foods (stage 7), one a
+      row: a tap ticks or unticks, [✅ Записать (N)] writes the ticked ones on that day
+      with no clock, then «✓ Записано на …» with [✅ ОК] / [↩️ Отменить]
 
 It goes out at 10:00 on the person's own clock, silently, about the local day before
 (a day ends at local midnight, D13) and only when that day has a record. Да, Частично
@@ -25,13 +28,22 @@ import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
+from sqlalchemy import select
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from app.crud.crud_meal import crud_meal
 from app.crud.crud_morning_answer import crud_morning_answer
+from app.models.meal import Meal
 from app.models.morning_answer import MorningAnswer
+from app.models.personal_food import PersonalFood
 from app.models.user import User
-from app.services import meal_card, settings_screen, stats_screen
+from app.services import (
+    meal_card,
+    meal_items,
+    settings_screen,
+    stats_screen,
+    usual_foods,
+)
 from app.services.access_control import may_receive
 from app.services.close_row import ok_row
 from app.services.day_card import local_time
@@ -49,6 +61,9 @@ _INT_MAX = 2**31 - 1
 ALL, PART, LITTLE = "all", "part", "little"
 ANSWERS = {ALL: "да", PART: "частично", LITTLE: "почти нет"}
 STOP = "stop"  # the row's answer when ✖ was tapped before any answer
+USUAL_KEY = "morning_answer_id"  # resolution_signals of a meal the ☀️ list wrote
+DAY_ONLY = "day_only"  # Meal.time_precision: a day, no clock
+LOG_TOAST = "Записано"
 
 _BUTTONS = ((ALL, "👍 Да"), (PART, "✍️ Частично"), (LITTLE, "✋ Почти нет"))
 STOP_LABEL = "✖ Не спрашивать утром"
@@ -61,13 +76,13 @@ LINE_OFF = "☀️ Утром, в 10:00 — вопрос про вчерашни
 
 _ASK = (
     "Вчерашняя еда вся в записях?\n"
-    "Можно не отвечать — тогда день считается как обычно. Да или частично — тоже.\n"
+    "Если ответить «да», «частично» или промолчать, день посчитаю как обычно.\n"
     "Почти нет — {day} не войдёт в средние за 7 дней, а в итогах будет с пометкой."
 )
-_SAVED = "✓ Ответ сохранён: {answer}. "
+_SAVED = "✓ Ответ сохранён: {answer}.\n"
 _SAVED_USUAL = "{Day} считается как обычно."
 _SAVED_LITTLE = (
-    "{Day} не войдёт в средние за 7 дней, а в итогах будет с пометкой. "
+    "{Day} не войдёт в средние за 7 дней, а в итогах будет с пометкой.\n"
     "Записи за него остаются в дневнике."
 )
 _STOPPED_HEAD = "✓ Утром больше не спрашиваю, сколько записано за вчера. "
@@ -87,6 +102,21 @@ _ASK_AGAIN = (
     "Да или частично — день считается как обычно.\n"
     "Почти нет — {day} не войдёт в средние за 7 дней, а в итогах будет с пометкой."
 )
+
+# Stage 7: the usual foods under a «not all» answer.
+USUAL_ASK = "Может, было что-то из привычного? Отмеченное запишу на {day}, без времени."
+WRITE_LABEL = "➕ Записать ({count})"
+UNDO_LABEL = "↩️ Отменить"
+WRITTEN = "✓ Записано на {day}, без времени:"
+UNDO_TOAST = "Отменено"
+UNDONE_TOAST = "Эта запись уже отменена"
+TICK = "✅ "
+NAME_MAX = 28  # one dish a row; Telegram cuts a longer label with «…» anyway
+AGAIN_WITHIN = timedelta(minutes=1)  # a second «Записать» this soon is the same tap
+
+_WEEKDAYS_ACCUSATIVE = (
+    "понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье",
+)  # fmt: skip
 
 _WEEKDAYS_NOMINATIVE = (
     "понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье",
@@ -172,13 +202,104 @@ def question_view(row: MorningAnswer) -> Screen:
     return Screen(text, InlineKeyboardMarkup(rows), view=meal_card.NO_MEAL)
 
 
-def answered_view(row: MorningAnswer) -> Screen:
+def _saved_text(row: MorningAnswer) -> str:
     day = weekday_name(row.day)
-    text = _SAVED.format(answer=ANSWERS[row.answer]) + (
+    return _SAVED.format(answer=ANSWERS[row.answer]) + (
         _SAVED_LITTLE if row.answer == LITTLE else _SAVED_USUAL
     ).format(Day=day.capitalize())
-    rows = [ok_row(), [_btn(CHANGE_LABEL, f"c:{row.id}")]]
+
+
+def answered_view(row: MorningAnswer, db=None, mask: int = 0) -> Screen:
+    """The saved answer; under «частично» / «почти нет», the usual foods when a list
+    was drawn for the row (``db`` given), with the ticks of ``mask``."""
+    text = _saved_text(row)
+    rows = []
+    shown = _shown(db, row) if db is not None and row.answer in (PART, LITTLE) else []
+    if shown:
+        text += "\n\n" + USUAL_ASK.format(day=_on_day(row.day))
+        for bit, dish in shown:
+            mark = TICK if mask >> bit & 1 else ""
+            data = f"t:{row.id}:{_hex(mask ^ (1 << bit))}"
+            rows.append([_btn(mark + _cut(dish.canonical_name), data)])
+        count = sum(1 for bit, _dish in shown if mask >> bit & 1)
+        if count:
+            rows.append(
+                [_btn(WRITE_LABEL.format(count=count), f"w:{row.id}:{_hex(mask)}")]
+            )
+        else:
+            rows.append(ok_row())
+    else:
+        rows.append(ok_row())
+    # With ticks waiting, no ✅ ОК: beside «Записать» it read as «confirm», and it
+    # would close the message and drop the ticks unseen (fresh eyes, 4 of 4).
+    rows.append([_btn(CHANGE_LABEL, f"c:{row.id}")])
     return Screen(text, InlineKeyboardMarkup(rows), view=meal_card.NO_MEAL)
+
+
+# --- the usual foods (stage 7) ----------------------------------------------------
+
+
+def _on_day(day: date) -> str:
+    return _WEEKDAYS_ACCUSATIVE[day.weekday()]
+
+
+def _hex(mask: int) -> str:
+    return f"{mask:x}"
+
+
+def _cut(name: str) -> str:
+    name = " ".join(name.split())
+    if len(name) <= NAME_MAX:
+        return name
+    head = name[: NAME_MAX - 1].rsplit(" ", 1)[0] or name[: NAME_MAX - 1]
+    return head.rstrip(",;:-– ") + "…"
+
+
+def _suggest(db, user: User, row: MorningAnswer) -> None:
+    """Fix the row's list the first time it is wanted; [] when there is none."""
+    if row.suggested is not None:
+        return
+    zone = settings_screen.user_zone(user)
+    found = usual_foods.usual_foods(db, user, row.day, zone)
+    row.suggested = [dish.dish_id for dish in found]
+    db.commit()
+
+
+def _shown(db, row: MorningAnswer) -> list[tuple[int, PersonalFood]]:
+    """(bit, dish) of the row's list still live; a dish gone since keeps its bit."""
+    shown = []
+    for bit, dish_id in enumerate(row.suggested or []):
+        dish = db.get(PersonalFood, dish_id) if isinstance(dish_id, int) else None
+        if dish is not None and dish.user_id == row.user_id and dish.hidden_at is None:
+            if dish.merged_into_id is None:
+                shown.append((bit, dish))
+    return shown
+
+
+def _ticked(db, row: MorningAnswer, mask: int) -> list[PersonalFood]:
+    return [dish for bit, dish in _shown(db, row) if mask >> bit & 1]
+
+
+def _written_view(row: MorningAnswer, meal: Meal, mask: int) -> Screen:
+    names = (meal.nutrients or {}).get("foods") or [meal.description]
+    text = "\n".join([WRITTEN.format(day=_on_day(row.day))] + [f"• {n}" for n in names])
+    rows = [ok_row(), [_btn(UNDO_LABEL, f"u:{row.id}:{meal.id}:{_hex(mask)}")]]
+    return Screen(text, InlineKeyboardMarkup(rows), meal_id=meal.id, view=None)
+
+
+def _same_tap(db, row: MorningAnswer, dish_ids: list, now: datetime) -> Meal | None:
+    """A meal this row wrote a moment ago from the same dishes: a double tap."""
+    stmt = select(Meal).where(
+        Meal.user_id == row.user_id,
+        Meal.deleted_at.is_(None),
+        Meal.resolution_source == meal_items.EXACT_NAME_SOURCE,
+        Meal.sent_at >= (now - AGAIN_WITHIN).astimezone(UTC),
+    )
+    for meal in db.scalars(stmt):
+        signals = meal.resolution_signals or {}
+        if signals.get(USUAL_KEY) == row.id and signals.get("dish_ids") == dish_ids:
+            return meal
+    return None
 
 
 def _stopped_view(row: MorningAnswer, evening_on: bool = True) -> Screen:
@@ -212,7 +333,63 @@ def _v_answer(t, data: str, rid: str, code: str) -> Screen:
     row.answer = code
     row.answered_at = t.now
     t.db.commit()
-    return replace(answered_view(row), toast="")
+    if code in (PART, LITTLE):
+        _suggest(t.db, t.user, row)
+    return replace(answered_view(row, t.db), toast="")
+
+
+def _mask(t, data: str, row: MorningAnswer, raw: str) -> int:
+    mask = int(raw, 16)
+    if row.answer not in (PART, LITTLE) or mask >= 1 << len(row.suggested or []):
+        raise meal_card._Answer(_unknown(t, data))
+    return mask
+
+
+def _v_tick(t, data: str, rid: str, raw: str) -> Screen:
+    row = _own_row(t, data, rid)
+    return replace(answered_view(row, t.db, _mask(t, data, row, raw)), toast="")
+
+
+def _v_write(t, data: str, rid: str, raw: str) -> Screen:
+    row = _own_row(t, data, rid)
+    mask = _mask(t, data, row, raw)
+    dishes = _ticked(t.db, row, mask)
+    if not dishes:
+        return replace(answered_view(row, t.db, 0), toast="")
+    dish_ids = [dish.id for dish in dishes]
+    meal = _same_tap(t.db, row, dish_ids, t.now)
+    if meal is None:
+        from app.services import reminders  # reminders imports this module
+
+        zone = settings_screen.user_zone(t.user)
+        meal = meal_items.save_exact(
+            t.db,
+            t.user.id,
+            dishes,
+            meal_time=meal_card.noon_of(row.day, zone).astimezone(UTC),
+            sent_at=t.now,
+            time_precision=DAY_ONLY,
+            time_source=reminders.SOURCE,  # a day the bot asked about, no clock
+            extra_signals={USUAL_KEY: row.id},
+        )
+        logger.info("morning: %d usual dishes written, meal %s", len(dishes), meal.id)
+    return replace(_written_view(row, meal, mask), toast=LOG_TOAST)
+
+
+def _v_undo(t, data: str, rid: str, mid: str, raw: str) -> Screen:
+    row = _own_row(t, data, rid)
+    mask = _mask(t, data, row, raw)
+    meal = t.db.get(Meal, int(mid)) if int(mid) <= _INT_MAX else None
+    if (
+        meal is None
+        or meal.user_id != t.user.id
+        or (meal.resolution_signals or {}).get(USUAL_KEY) != row.id
+    ):
+        return _unknown(t, data)
+    if meal.deleted_at is not None:
+        return replace(answered_view(row, t.db, mask), toast=UNDONE_TOAST)
+    meal_items.delete_meal(t.db, t.user.id, meal.id)  # soft, as every delete
+    return replace(answered_view(row, t.db, mask), toast=UNDO_TOAST)
 
 
 def _v_change(t, data: str, rid: str) -> Screen:
@@ -245,8 +422,12 @@ def toggle(db, user: User) -> bool:
 
 
 _N = r"(\d{1,12})"
+_M = r"([0-9a-f]{1,2})"  # the ticks: six dishes at most
 _VERBS = [
     (re.compile(rf"mq:a:{_N}:({ALL}|{PART}|{LITTLE})"), _v_answer),
+    (re.compile(rf"mq:t:{_N}:{_M}"), _v_tick),
+    (re.compile(rf"mq:w:{_N}:{_M}"), _v_write),
+    (re.compile(rf"mq:u:{_N}:{_N}:{_M}"), _v_undo),
     (re.compile(rf"mq:c:{_N}"), _v_change),
     (re.compile(rf"mq:x:{_N}"), _v_stop),
     (re.compile(rf"mq:r:{_N}"), _v_return),
