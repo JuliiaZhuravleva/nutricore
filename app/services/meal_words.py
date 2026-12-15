@@ -482,9 +482,20 @@ def correction(text: str) -> Optional[tuple]:
 
 
 # «салат был с маслом»: what a dish was made with, said of it in a reply (04.12). Only
-# a preposition after «был» counts, so «суп был вкусный» and «я была в кафе» stay what
-# they were; and only a reply to the meal reads it, never a loose message.
+# a preposition after «был» counts, so «суп был вкусный» stays what it was; «омлет был
+# на завтрак», «я была на работе» say when or where, not what with. Only a reply to the
+# meal reads it, never a loose message; what is not surely about a dish goes the old
+# way, as an added dish.
 _REFINE = re.compile(r"(.+?)\s+был[аои]?\s+((?:с|со|без|из|на)\s+.+)", _WORDS)
+# where the said part ends: «салат был с маслом, а суп без сметаны» is about the salad
+_REFINE_END = re.compile(r"\s*(?:[,.;!\n]|\s+а\s+).*", _WORDS)
+# «с утра», «на завтрак», «из столовой», «с собой»: when, where or how, not what with
+_NOT_WITH = frozenset(
+    "утра вечера ночи обеда ужина завтрака завтрак обед ужин перекус полдник собой "
+    "друзьями вчера сегодня утром днём днем вечером ночью работе работы работу кафе "
+    "столовой ресторана ресторане доставки доставке магазина дома улице".split()
+)
+_NOT_DISH = frozenset("я ты мы вы он она оно они это всё все тут там".split())
 
 
 def refine(text: str) -> Optional[tuple]:
@@ -496,8 +507,41 @@ def refine(text: str) -> Optional[tuple]:
     match = _REFINE.fullmatch(body)
     if match is None:
         return None
-    dish, rest = match.group(1).strip(_NAME_EDGE), match.group(2).strip(_NAME_EDGE)
-    return (dish, rest) if dish and rest else None
+    dish = match.group(1).strip(_NAME_EDGE)
+    rest = _REFINE_END.sub("", match.group(2)).strip(_NAME_EDGE)
+    words = dish.casefold().split()
+    if not words or any(w in _NOT_DISH for w in words):
+        return None
+    if not any(len(w) >= 3 for w in words):
+        return None
+    rest_words = rest.casefold().split()
+    if len(rest_words) < 2 or any(w.strip(_NAME_EDGE) in _NOT_WITH for w in rest_words):
+        return None
+    return dish, rest
+
+
+def _same_word(said: str, named: str) -> bool:
+    """One word, up to its last letter: «салат» is «салата», never «салями» or «сало»."""
+    said, named = _plain(said), _plain(named)
+    if min(len(said), len(named)) < 3:
+        return said == named
+    prefix = 0
+    for a, b in zip(said, named):
+        if a != b:
+            break
+        prefix += 1
+    return prefix >= max(len(said), len(named)) - 1
+
+
+def naming(items: list, phrase: str) -> list:
+    """The dishes that have every word of the phrase, up to the last letter: stricter
+    than ``matching``, for a reply that renames a dish."""
+    said = phrase.split()
+    return [
+        item
+        for item in items
+        if said and all(any(_same_word(w, n) for n in item.name.split()) for w in said)
+    ]
 
 
 def _stem(word: str) -> str:

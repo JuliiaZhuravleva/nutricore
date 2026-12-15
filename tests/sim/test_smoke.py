@@ -237,9 +237,9 @@ def test_a_deleted_message_is_marked_and_loses_its_buttons(tmp_path):
     out = _sim(w, "chat")
     assert re.search(rf"^#{logged} bot \([^)]*DELETED\):$", out, re.M), out
     assert "[🔍 Открыть]" not in out
-    out = _sim(w, "tap", "Исправить", code=1)
-    assert "no button 'Исправить'" in out
-    out = _sim(w, "tap", "Исправить", "--msg", str(logged), code=1)
+    out = _sim(w, "tap", "Открыть", code=1)
+    assert "no button 'Открыть'" in out
+    out = _sim(w, "tap", "Открыть", "--msg", str(logged), code=1)
     assert f"#{logged} was deleted" in out
 
 

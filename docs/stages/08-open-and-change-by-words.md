@@ -63,3 +63,18 @@ nothing is built before the answer.
 
 Each slice: tests that fail on the old code, the sim walk, fresh eyes on a changed
 screen, then a release with a NEWS line when people would notice.
+
+## After the review (15.12)
+
+- A reply renames a dish only when it says what the dish was with: «омлет был на
+  завтрак», «кофе был с утра», «я была на работе» and «салат был с маслом вчера» stay an
+  added dish, as before. The dish is found by its whole word up to the last letter, so
+  «я» is no «яичница» and «салат» no «салями». The said part ends at a comma, a stop or
+  «а»; a dish already named so is not named twice.
+- Two dishes are kin by their first noun only: «коктейль с казеином» and «протеиновый
+  коктейль» are; «плов с курицей» and «суп с курицей», or «куриный суп» and «куриная
+  грудка», are not.
+- The «🍲 … — отдельное блюдо» line lives in `meal_card.new_dishes_line`; «⬅️ К ответу
+  бота» draws it too, and a failure in it leaves the record without it (logged).
+- Left as is: the rename still needs one of the prepositions «с/со/без/из/на»; any
+  other wording is the next branch (the model reads the change).

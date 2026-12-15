@@ -1070,20 +1070,28 @@ def _naive(moment: datetime) -> datetime:
     return moment.replace(tzinfo=None) if moment.tzinfo else moment
 
 
-# Words of a dish's name that say what it is: «коктейль», «протеиновый»; not «с», «и».
-_NAME_WORD = re.compile(r"[^\W\d_]{4,}")
 _STEM = 5
+# Words of a dish's name, «с», «и» left out
+_HEAD_WORD = re.compile(r"[^\W\d_]{3,}")
+# «куриный», «домашний»: a word that only says of what kind is never a dish's head
+_ADJECTIVE = re.compile(r"(?:ый|ий|ой|ая|яя|ое|ее|ые|ие)$")
+_NOT_HEAD = frozenset("без для при над под".split())
 
 
-def _stems(name: str) -> set:
-    return {word.casefold()[:_STEM] for word in _NAME_WORD.findall(name or "")}
+def _head(name: str) -> Optional[str]:
+    """What the dish is, its first noun: «коктейль» of «протеиновый коктейль» and of
+    «коктейль с казеином»; «плов» and «суп с курицей» share none."""
+    for word in _HEAD_WORD.findall((name or "").casefold()):
+        if word not in _NOT_HEAD and not _ADJECTIVE.search(word):
+            return word[:_STEM]
+    return None
 
 
 def new_variants(db: Session, meal: Meal) -> list:
     """(new dish's name, the older dish it stands next to) for each dish this meal put
     in «🍲 Блюда» beside one of the same kind (owner's note 02.12: «новый создаётся, не
     новый — нет прозрачности»). A dish is new when it was made with this meal (its row
-    is no older than the meal's), so a redraw of this line says the same; it stands next to an older live dish whose name shares a word
+    is no older than the meal's), so a redraw of this line says the same; it stands next to an older live dish of the same head noun
     («коктейль с казеином» and «протеиновый коктейль»). A new dish with no such
     neighbour says nothing: a person's first meals make nothing but new dishes."""
     if meal.created_at is None:
@@ -1109,8 +1117,8 @@ def new_variants(db: Session, meal: Meal) -> list:
     ]
     out = []
     for dish in new:
-        stems = _stems(dish.canonical_name)
-        near = [old for old in older if stems & _stems(old.canonical_name)]
+        head = _head(dish.canonical_name)
+        near = [old for old in older if head and head == _head(old.canonical_name)]
         if near:
             near.sort(key=lambda old: -(old.times_used or 0))
             out.append((dish.canonical_name, near[0].canonical_name))

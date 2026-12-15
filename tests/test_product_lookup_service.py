@@ -2960,3 +2960,16 @@ def test_a_web_answer_without_numbers_keeps_no_numbers(db_session, monkeypatch):
     result = asyncio.run(NameWebSearchStrategy().resolve(signals, db_session))
     assert result.confidence_tier == "medium"
     assert "web_prose_macros" not in result.signals
+
+
+def test_a_web_answer_with_some_numbers_keeps_those():
+    """04.12: the web's numbers are kept even when it gave only some of them."""
+    from app.services.product_lookup_service import _web_macros
+
+    assert _web_macros({"calories_per_100g": 520.0}) == {
+        "calories": 520.0,
+        "protein": None,
+        "fats": None,
+        "carbs": None,
+    }
+    assert _web_macros({"identification": "x"}) is None

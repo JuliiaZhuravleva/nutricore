@@ -53,6 +53,10 @@ EXEMPT = {
         "app/services/plan_service.py",
         "отметь отметьте сделал сделала сделали сделало сделан сделана сделано",
     ): "words the person writes for a tick, matched in their message, never shown",
+    (
+        "app/services/meal_words.py",
+        "я ты мы вы он она оно они это всё все тут там",
+    ): "words that name no dish in a person's reply («я была на работе»), never shown",
 }
 
 

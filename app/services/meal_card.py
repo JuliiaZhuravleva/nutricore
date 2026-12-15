@@ -1370,6 +1370,29 @@ def line_markup(
     return InlineKeyboardMarkup([row, join] if join else [row])
 
 
+NEW_VARIANT = "🍲 «{new}» — отдельное блюдо, не «{near}»"
+NEW_VARIANTS_SHOWN = 2
+
+
+def new_dishes_line(db, meal: Meal) -> Optional[str]:
+    """02.12: a dish described closer than one already in «🍲 Блюда» became its own;
+    the line says so, and which one it stands apart from. Taken from a saved dish, the
+    meal's line already shows that dish's name. Both the first answer and «⬅️ К ответу
+    бота» say it."""
+    try:
+        pairs = meal_items.new_variants(db, meal)[:NEW_VARIANTS_SHOWN]
+    except Exception:  # a side line: the record itself must still be said
+        logger.warning("new dishes line skipped for meal %s", meal.id, exc_info=True)
+        return None
+    if not pairs:
+        return None
+    lines = [
+        NEW_VARIANT.format(new=html.escape(new), near=html.escape(near))
+        for new, near in pairs
+    ]
+    return "<i>" + "\n".join(lines) + "</i>"
+
+
 def _v_line(t: _Tap, data: str, mid: str) -> Screen:
     meal = own_or_waiting(t, int(mid), data)
     status = meal.reading_status
@@ -1388,6 +1411,8 @@ def _v_line(t: _Tap, data: str, mid: str) -> Screen:
     text = f"{head}: {what}." if what else f"{head}."
     if meal.is_draft:
         text = "\n".join(draft_lines(meal, t.zone, what))
+    else:
+        text = "\n".join(x for x in (text, new_dishes_line(t.db, meal)) if x)
     # No «Считаю…» here: this message may not be the one the read edits at its end (a
     # retry queued while it was a card, a reply's message), and a marker no answer takes
     # away would say «counting» for good (review 2026-11-08, TD-260).

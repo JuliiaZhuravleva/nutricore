@@ -55,7 +55,21 @@ def test_the_words_say_the_dish_and_what_it_was_with(words, said):
 
 @pytest.mark.parametrize(
     "words",
-    ["суп был вкусный", "салат с маслом", "салат был с маслом?", "был с маслом"],
+    [
+        "суп был вкусный",
+        "салат с маслом",
+        "салат был с маслом?",
+        "был с маслом",
+        # when, where or with whom, not what with (review 15.12)
+        "омлет был на завтрак",
+        "суп был на обед",
+        "кофе был с утра",
+        "салат был из столовой",
+        "салат был с маслом вчера",
+        "я была на работе",
+        "я был с друзьями",
+        "это было с сыром",
+    ],
 )
 def test_words_with_no_with_part_are_no_change(words):
     assert refine(words) is None
@@ -97,6 +111,9 @@ def test_the_changed_dish_gets_its_numbers_read_again(
     "names, words",
     [
         (("салат", "чай"), "я была в кафе"),  # no «с …» after «был»
+        (("яичница", "кофе"), "я была на работе"),  # «я» is no «яичница»
+        (("салями",), "салат был с маслом"),  # «салат» is no «салями»
+        (("омлет",), "омлет был на завтрак"),  # a meal word, not what with
         (("суп",), "салат был с маслом"),  # names no dish of the meal
         (("салат овощной", "салат с тунцом"), "салат был с маслом"),  # several
     ],
@@ -105,3 +122,20 @@ def test_control_other_words_are_still_added(db, owner, reader, clock, names, wo
     meal = _meal_now(db, owner, names=names, minutes_ago=30)
     send(text(words, reply_to_message=_mapped(db, meal)))
     assert _names(db, meal) == [*names, words]
+
+
+def test_the_said_part_ends_where_the_next_thought_starts():
+    assert refine("салат был с маслом, а суп без сметаны") == ("салат", "с маслом")
+    assert refine("салат был с маслом. Вкусно") == ("салат", "с маслом")
+
+
+def test_a_dish_already_named_so_is_not_named_twice(db, owner, reader, clock):
+    meal = _meal_now(db, owner, names=("салат с маслом",), minutes_ago=30)
+    send(text("салат был с маслом", reply_to_message=_mapped(db, meal)))
+    assert _names(db, meal) == ["салат с маслом"]
+
+
+def test_another_ending_of_the_name_still_finds_the_dish(db, owner, reader, clock):
+    meal = _meal_now(db, owner, names=("омлет", "чай"), minutes_ago=30)
+    send(text("омлета был из трёх яиц", reply_to_message=_mapped(db, meal)))
+    assert _names(db, meal) == ["омлет из трёх яиц", "чай"]

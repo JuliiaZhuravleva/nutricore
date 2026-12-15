@@ -93,6 +93,7 @@ from app.services.meal_words import STOP_WORDS  # noqa: F401 (the name tests rea
 from app.services.meal_words import _TODAY, _YESTERDAY, ADD, REMOVE, REPEAT, SaidTime
 from app.services.meal_words import correction as _correction
 from app.services.meal_words import matching as _matching
+from app.services.meal_words import naming as _naming
 from app.services.meal_words import refine as _refine
 from app.services.meal_words import message_name, part_times, said_name
 from app.services.meal_words import says_no as _says_no
@@ -526,31 +527,13 @@ def _record_text(
         first += f" {note}"
     lines = (
         first,
-        _new_dishes_line(db, meal),
+        meal_card.new_dishes_line(db, meal),
         M4T_READING if reading else None,
         M1B_HINT if hint else None,
         M4C_VOICE_HINT if voice_hint else None,
         cost,
     )
     return "\n".join(line for line in lines if line)
-
-
-NEW_VARIANT = "🍲 «{new}» — отдельное блюдо, не «{near}»"
-NEW_VARIANTS_SHOWN = 2
-
-
-def _new_dishes_line(db, meal: Meal) -> Optional[str]:
-    """02.12: a dish described closer than one already in «🍲 Блюда» became its own;
-    the line says so, and which one it stands apart from. Taken from a saved dish, the
-    meal's line already shows that dish's name."""
-    pairs = meal_items.new_variants(db, meal)[:NEW_VARIANTS_SHOWN]
-    if not pairs:
-        return None
-    lines = [
-        NEW_VARIANT.format(new=html.escape(new), near=html.escape(near))
-        for new, near in pairs
-    ]
-    return "<i>" + "\n".join(lines) + "</i>"
 
 
 def _draft_text(
@@ -1195,10 +1178,13 @@ def _refined(db, meal: Meal, text: str) -> Optional[tuple]:
     said = _refine(text)
     if said is None:
         return None
-    found = _matching(crud_meal_item.live(db, meal.id), said[0])
+    found = _naming(crud_meal_item.live(db, meal.id), said[0])
     if len(found) != 1:
         return None
-    return found[0], f"{found[0].name} {said[1]}"
+    item, rest = found[0], said[1]
+    if rest.casefold() in item.name.casefold():  # said already: no «с маслом с маслом»
+        return item, item.name
+    return item, f"{item.name} {rest}"
 
 
 def _is_stop_word(text: str) -> bool:
