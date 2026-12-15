@@ -15,7 +15,8 @@ friend; short and informal. A bold head of a few words, then two or three short
 sentences with one real example («если у тебя две гречки…»). No product terms (план,
 вопрос-пик, рутина как сущность), no list of every case, no word with a gender
 («передумал», «написала»): say it through «можно», «если …». The «2026-11-16-questions»
-item is the model; the owner OKs every text before its release.
+item is the model. Since 2026-12-15 a text ships without a separate OK from the owner
+(«просто делай новости с этого момента сам»), still held to these rules.
 
 As the week's summary: marked before it is sent under a row lock, so overlapping runs
 send it once; a failure that certainly did not arrive clears the mark for the next run.
@@ -144,6 +145,17 @@ NEWS: tuple[News, ...] = (
             "или нет».\n"
             "Передумать можно кнопкой «↩️ Отменить». А если не отвечать, через два "
             "дня вопрос закроется сам."
+        ),
+    ),
+    News(
+        id="2026-12-15-usual-foods",
+        published=date(2026, 12, 15),
+        text=(
+            "🍽 <b>Привычное за вчера.</b>\n"
+            "Если на утренний вопрос ответить «✍️ Частично» или «✋ Почти нет», бот "
+            "покажет то, что ты обычно ешь, например кефир или овсянку.\n"
+            "Отметь, что было, и нажми «➕ Записать»: запишется на вчера, без "
+            "времени. Передумать можно кнопкой «↩️ Отменить»."
         ),
     ),
 )
