@@ -1,6 +1,6 @@
 """A meal's own card, prefix ``ml:`` (stage 5, slice N).
 
-    ✏️ Исправить, 🍽 Приём, a clock chip on Приёмы → <b>🍽 Приём, пн 26 октября, 13:20</b>
+    🔍 Открыть, 🍽 Приём, a clock chip on Приёмы → <b>🍽 Приём, пн 26 октября, 13:20</b>
     [рис] [курица] [овощи]         a dish (N2): quantity, grams, replace, remove, ⭐
     [➕ Блюдо] [🕐 Время] [🗑 Удалить]
     [🔢 Цифры] [Ещё ›]
@@ -805,6 +805,10 @@ def _dish(
             lines.append(tag)
         lines.append(HOW)
     elif item.numbers_source == "plate_share":
+        # 01.12: a dish of a plate says what is known of it, the plate's source too
+        source = None if t.simple else _source_line(meal)
+        if source:
+            lines.append(source)
         lines.append(PLATE_LINE)
     else:
         lines.append("Цифры не посчитаны.")
@@ -1333,7 +1337,7 @@ def _draft_markup(db, meal: Meal, heard_open: bool) -> InlineKeyboardMarkup:
     rows = [
         [
             _button(RECORD, f"ml:ok:{meal.id}"),
-            _button("✏️ Исправить", f"ml:o:{meal.id}:r"),
+            _button("🔍 Открыть", f"ml:o:{meal.id}:r"),
         ],
         [
             _button("🕐 Время", f"ml:t:{meal.id}:r"),
@@ -1356,7 +1360,7 @@ def line_markup(
     items = crud_meal_item.live(db, meal.id)
     fix = f"ml:i:{items[0].id}:r" if len(items) == 1 else f"ml:o:{meal.id}:r"
     row = [
-        _button("✏️ Исправить", fix),
+        _button("🔍 Открыть", fix),
         _button("🕐 Время", f"ml:t:{meal.id}:r"),
     ]
     if heard_of(db, meal.id) is not None:

@@ -288,7 +288,7 @@ def test_m8_the_earlier_meal_survives_with_both_lists_in_one_message(db, owner, 
         [close_row.CALLBACK],
         [f"ml:z:{source.id}:r", f"ml:o:{first.id}:r"],
     ]
-    assert _labels(screen) == [[close_row.LABEL], ["➖ Отделить", "✏️ Исправить"]]
+    assert _labels(screen) == [[close_row.LABEL], ["➖ Отделить", "🔍 Открыть"]]
     assert second.merged_into_id == first.id
     assert second.meal_time is not None
     assert source.meal_id == first.id
@@ -499,7 +499,7 @@ def test_m8a_offers_the_way_back_and_a_delete(db, owner, reader):
     ]
     assert _labels(screen) == [
         ["🔗 Объединить с пн 26 окт, 13:00"],
-        ["✏️ Исправить", "🗑 Удалить"],
+        ["🔍 Открыть", "🗑 Удалить"],
     ]
 
 
@@ -1003,7 +1003,7 @@ def test_read_again_replaces_what_was_read_and_keeps_what_was_typed(db, owner, r
     assert last["text"] == "Записан обед: гречка, салат, курица и кетчуп."
     event = db.scalars(select(RecordEvent).where(RecordEvent.kind == "reread")).one()
     assert _datas(last)[1][0] == f"ml:u:{event.id}:r"
-    assert _labels(last)[1] == ["↩️ Вернуть", "✏️ Исправить"]
+    assert _labels(last)[1] == ["↩️ Вернуть", "🔍 Открыть"]
     assert _get(db, meal.id).reading_status == "read"
 
 
@@ -1252,7 +1252,7 @@ def test_m11_a_real_edit_keeps_a_new_source_and_leaves_the_record(
 
     reply = wire.sent()[-1]
     assert reply["text"] == M11
-    assert _labels(reply) == [["🔁 Прочитать заново", "✏️ Исправить"]]
+    assert _labels(reply) == [["🔁 Прочитать заново", "🔍 Открыть"]]
     assert _datas(reply) == [[f"ml:rr:{meal.id}:r", f"ml:o:{meal.id}:r"]]
     assert reply["disable_notification"] is True
     assert "гречка" not in caplog.text

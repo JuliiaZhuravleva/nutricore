@@ -829,7 +829,7 @@ def test_the_text_opens_in_place_and_closes_again(db, seen, reader, whisper):
     opened = wire.edits()[-1]
     assert opened["text"] == f"{M4A}\n<blockquote expandable>{HEARD}</blockquote>"
     assert opened["parse_mode"] == "HTML"
-    assert _labels(opened)[0] == ["✓ 🎙 Текст", "✏️ Исправить", "🕐 Время"]
+    assert _labels(opened)[0] == ["✓ 🎙 Текст", "🔍 Открыть", "🕐 Время"]
     assert _kb(opened)[0][0] == f"ml:vt:{meal.id}:0"
     assert wire.sent() == []
     closed = tap(f"ml:vt:{meal.id}:0").edits()[-1]

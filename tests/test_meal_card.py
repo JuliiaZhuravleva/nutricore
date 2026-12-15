@@ -408,8 +408,14 @@ def test_n1c_plate_says_so_and_chips_lead_to_n2a(db, owner):
     assert _rows(screen)[0] == ["рис", "курица", "овощи"]
     item = crud_meal_item.live(db, meal.id)[1]
     dish = _tap(db, _data(screen)[0][1])
+    # 01.12: a plate's dish says how the plate was counted, not only that it was
     assert dish.text == "\n".join(
-        ["<b>🍲 Курица</b>", f"В приёме {WHEN}", "Цифры посчитаны на всю тарелку."]
+        [
+            "<b>🍲 Курица</b>",
+            f"В приёме {WHEN}",
+            "<i>📷 Оценка по фото</i>",
+            "Цифры посчитаны на всю тарелку.",
+        ]
     )
     assert _rows(dish) == [
         ["🔄 Заменить", "🗑 Из приёма"],
@@ -535,7 +541,7 @@ def test_the_line_is_what_the_reply_says_with_its_two_buttons(db, owner):
     meal = _meal(db, owner, ["рис", "курица", "овощи"])
     screen = _tap(db, f"ml:r:{meal.id}")
     assert screen.text == "Записан обед: рис, курица и овощи."
-    assert _rows(screen) == [["✏️ Исправить", "🕐 Время"]]
+    assert _rows(screen) == [["🔍 Открыть", "🕐 Время"]]
     assert _data(screen) == [[f"ml:o:{meal.id}:r", f"ml:t:{meal.id}:r"]]
     alone, item = _one(db, owner, "сыр")
     screen = _tap(db, f"ml:r:{alone.id}")

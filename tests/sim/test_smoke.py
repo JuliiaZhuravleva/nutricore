@@ -67,7 +67,7 @@ def test_a_dish_starred_and_logged_from_the_star_list(tmp_path):
     out = _sim(w, "say", "гречка с курицей и салат")
     assert "> #" in out and "you: гречка с курицей и салат" in out
     assert "Записан обед: гречка с курицей и салат." in out
-    assert "[✏️ Исправить]" in out
+    assert "[🔍 Открыть]" in out
 
     out = _sim(w, "tap", "🍲 Блюда")  # a reply-keyboard key
     assert "[🥗\u00a0Салат · 1 раз]" in out  # a no-break space: see dish_emoji.SEP
@@ -232,11 +232,11 @@ def test_a_deleted_message_is_marked_and_loses_its_buttons(tmp_path):
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
     assert f"- #{logged} bot (" in out and "DELETED" in out, out
-    assert "[✏️ Исправить]" not in out  # its buttons went with it
+    assert "[🔍 Открыть]" not in out  # its buttons went with it
 
     out = _sim(w, "chat")
     assert re.search(rf"^#{logged} bot \([^)]*DELETED\):$", out, re.M), out
-    assert "[✏️ Исправить]" not in out
+    assert "[🔍 Открыть]" not in out
     out = _sim(w, "tap", "Исправить", code=1)
     assert "no button 'Исправить'" in out
     out = _sim(w, "tap", "Исправить", "--msg", str(logged), code=1)
