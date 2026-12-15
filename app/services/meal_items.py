@@ -602,6 +602,16 @@ def save_meal(
     return _rolled_back(db, write)
 
 
+def _amounts(nutrients) -> dict:
+    """{name: amount} of the model's ``food_items`` (``food_groups.clean_items``)."""
+    items = nutrients.get("food_items") if isinstance(nutrients, dict) else None
+    return {
+        item["name"]: item["amount"]
+        for item in items or []
+        if isinstance(item, dict) and item.get("name") and item.get("amount")
+    }
+
+
 def _write_reading(
     db: Session,
     meal: Meal,
@@ -641,6 +651,7 @@ def _write_reading(
 
     signals = meal_in.resolution_signals or {}
     barcode = (signals.get("barcode_raw") or None) if one_dish else None
+    amounts = _amounts(meal.nutrients)
     for position, name in enumerate(wanted, first):
         dish = _dish_for(
             db, user_id, name, barcode=barcode, source=meal_in.resolution_source
@@ -663,6 +674,10 @@ def _write_reading(
             }
         elif read:
             columns = {"numbers_source": "plate_share"}
+        if not one_dish and amounts.get(name):
+            # A line of several says its own amount («пирожок, 2 шт»): the plate's sum
+            # holds it, the card shows it (two dishes once read as one).
+            columns["amount_text"] = amounts[name]
         crud_meal_item.add(
             db,
             meal_id=meal.id,

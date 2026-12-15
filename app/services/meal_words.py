@@ -35,6 +35,14 @@ _HOUR_LAST = re.compile(
     r"\b(?:(вчера)\s+)?в\s+(\d{1,2})(?:\s+час(?:а|ов)?)?\s*$", _FLAGS
 )
 _AGO = re.compile(r"\b(полчаса|час)\s+назад\b", _FLAGS)
+# «сейчас крекеры», «только что съела суп»: the moment it is said. Not
+# «только что-то», and not speech («сейчас вспомнила, ещё был хлеб»): that is no time.
+_NOW = re.compile(
+    r"\b(?:прямо\s+)?(?:сейчас|только\s+что)(?![-\w])"
+    r"(?!\s+(?:вспомн|скаж|посмотр|подума|напиш|расскаж|добав|уточн|поправ|исправ"
+    r"|допиш|перечисл))",
+    _FLAGS,
+)
 _YESTERDAY = re.compile(r"\bвчера\b", _FLAGS)
 _NIGHT_WORD = re.compile(r"\bночью\b", _FLAGS)
 _PART = re.compile(r"\b(утром|дн[её]м|вечером)\b", _FLAGS)
@@ -94,8 +102,10 @@ def without_name(text: str) -> str:
 
 
 # R0: what parts one clause from the next, «утром каша, в 19:30 паста»: a comma, a
-# semicolon, a dash, and a standalone «и» or «а» between words.
-_CLAUSE_EDGE = re.compile(r"[,;—]|(?<!\S)[иа](?!\S)", _FLAGS)
+# semicolon, a dash, a standalone «и» or «а» between words, and a sentence's end
+# (a voice comes as sentences: «Вчера пирожки. Это вечером. И сейчас чай»). An end is
+# followed by a space and more words, and never comes after a digit («72.4», «2.»).
+_CLAUSE_EDGE = re.compile(r"[,;—]|(?<!\d)[.!?…]+(?=\s+\S)|(?<!\S)[иа](?!\S)", _FLAGS)
 
 
 @dataclass(frozen=True)
@@ -173,6 +183,13 @@ def _find_ago(text: str, local: datetime, zone) -> Optional[_Found]:
     return _Found(match, local - timedelta(minutes=30 if half else 60), APPROX)
 
 
+def _find_now(text: str, local: datetime, zone) -> Optional[_Found]:
+    match = _NOW.search(text)
+    if match is None:
+        return None
+    return _Found(match, local, EXACT)
+
+
 def _find_yesterday(text: str, local: datetime, zone) -> Optional[_Found]:
     match = _YESTERDAY.search(text)
     if match is None:
@@ -211,12 +228,18 @@ def _without(text: str, match: re.Match) -> str:
     return " ".join(left.split()).strip(" ,.;:—-")
 
 
+# «сейчас» parts one meal of a message from another and fixes that part at the moment
+# sent; a meal of its own already gets that moment, as sent, not as said.
+_PART_FINDERS = _FINDERS[:4] + (_find_now,) + _FINDERS[4:]
+
+
 def _first_phrase(
-    text: str, local: datetime, zone, bare_ok: bool
+    text: str, local: datetime, zone, bare_ok: bool, now_ok: bool = False
 ) -> Optional[SaidTime]:
     """The first phrase of the table. None if there is none, or, unless ``bare_ok``,
-    if nothing else is there: a time word alone is nobody's dish, and nobody's time."""
-    for find in _FINDERS:
+    if nothing else is there: a time word alone is nobody's dish, and nobody's time.
+    ``now_ok``: «сейчас» counts, for the parts of one message."""
+    for find in _PART_FINDERS if now_ok else _FINDERS:
         found = find(text, local, zone)
         if found is None:
             continue
@@ -266,7 +289,7 @@ def said_moments(text: Optional[str], sent: datetime, zone) -> list:
     local = sent.astimezone(zone)
     moments = []
     for one in clauses(text):
-        said = _first_phrase(one, local, zone, True)
+        said = _first_phrase(one, local, zone, True, now_ok=True)
         moment = said.moment if said else _meal_name(one, local, zone)
         if moment is not None:
             moments.append(moment)
@@ -290,8 +313,15 @@ def _part_clock(span: str, local: datetime, zone):
     """(clock, precision, phrase, rest, moment) of one part's own words. ``moment`` is
     set when the words fix it whole («час назад», «вчера в 9:00»); ``clock`` is None
     when they say no time of day."""
-    said = _first_phrase(span, local, zone, True)
+    said = _first_phrase(span, local, zone, True, now_ok=True)
     rest = said.rest if said else span
+    if said is not None and said.precision == DAY_ONLY:
+        # «вчера … это вечером»: the day word and a part of the day apart
+        part = _find_part(rest, local, zone)
+        if part is not None:
+            clock = part.moment.astimezone(zone).time()
+            phrase = f"{said.phrase} {part.match.group(0).strip()}"
+            return clock, APPROX, phrase, _without(rest, part.match), None
     if said is not None and said.precision != DAY_ONLY:
         clock = said.moment.astimezone(zone).time()
         moment = None if said.of_day else said.moment

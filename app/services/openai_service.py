@@ -133,7 +133,9 @@ _SAVED_DISHES_RULE = """The user message may end with "Saved dishes": the person
 # Stage 5, slice B. Same call as the analysis, no extra one. Keys are the ones in
 # ``food_groups.GROUPS``. Presence only: an empty list is a normal answer.
 _FOOD_GROUPS_RULE = """Also return "food_items": one entry per item in "foods", same names:
-        [{"name": "тофу", "groups": ["legumes", "anchor"]}]. "groups" is a list of zero or more
+        [{"name": "тофу", "groups": ["legumes", "anchor"], "amount": "2 шт"}].
+        "amount" is how many of that one item the entry says, short and in Russian
+        ("2 шт", "пачка", "полтарелки"), or null when it says nothing or only a weight. "groups" is a list of zero or more
         of these keys, only for what the item really contains in a meaningful amount:
         - "legumes": beans, lentils, chickpeas, peas, soy (tofu, tempeh, edamame, soy milk), hummus
         - "anchor": the item is a substantial protein source of the meal (tofu, tempeh, seitan,
@@ -347,7 +349,7 @@ class OpenAIService:
             "portion_grams": float|null,  # the SAME portion in absolute grams,
                                           # null if you cannot estimate it
             "foods": list[str], # list of identified food items
-            "food_items": list[{"name": str, "groups": list[str]}]
+            "food_items": list[{"name": str, "groups": list[str], "amount": str|null}]
         }
 
         All macro numbers are ABSOLUTE for the amount actually eaten — never per 100g,
@@ -457,7 +459,7 @@ class OpenAIService:
             "portion": string,            # the eaten portion, human-readable
             "portion_grams": float|null,  # the SAME portion in absolute grams,
                                           # null if you cannot estimate it
-            "food_items": list[{"name": str, "groups": list[str]}]
+            "food_items": list[{"name": str, "groups": list[str], "amount": str|null}]
         }
 
         All macro numbers are ABSOLUTE for the amount actually eaten — never per 100g.
