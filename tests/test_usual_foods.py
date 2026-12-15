@@ -24,6 +24,7 @@ from app.db.base import Base
 from app.models.favorite_meal import FavoriteMeal
 from app.models.meal import Meal
 from app.models.meal_item import MealItem
+from app.models.morning_answer import MorningAnswer
 from app.models.personal_food import PersonalFood
 from app.models.user import User
 from app.services import close_row, morning, stats_screen, usual_foods
@@ -227,28 +228,33 @@ def test_what_is_already_on_the_day_is_not_offered(db):
 
 def test_drafts_deleted_meals_and_removed_items_are_not_eaten(db):
     oats, kefir, apple, cake = _three_full_and_two_thin(db)
-    soup = _dish(db, "суп")
-    _meal(db, _ago(10), (soup,), is_draft=True)
-    _meal(db, _ago(11), (soup,), deleted_at=AT_10)
-    meal = _meal(db, _ago(12), (soup,))
+    # Each dish has one live day and one day that must not count: one broken filter
+    # would give it a second day, and two days are a habit (the control below).
+    draft, deleted, removed = (_dish(db, n) for n in ("суп", "плов", "каша"))
+    for n, dish in ((15, draft), (16, deleted), (17, removed)):
+        _meal(db, _ago(n), (dish,))  # a day of its own: the median stays put
+    _meal(db, _ago(10), (draft,), is_draft=True)
+    _meal(db, _ago(11), (deleted,), deleted_at=AT_10)
+    meal = _meal(db, _ago(12), (removed,))
     db.query(MealItem).filter(MealItem.meal_id == meal.id).update({"removed_at": AT_10})
     db.commit()
-    assert "суп" not in _names(_picked(db))
-    _meal(db, _ago(13), (soup,))
-    _meal(db, _ago(14), (soup,))
+    assert {"суп", "плов", "каша"}.isdisjoint(_names(_picked(db)))
+    _meal(db, _ago(18), (draft,))
     assert "суп" in _names(_picked(db))  # the control: two live days do count
 
 
 def test_one_day_is_not_a_habit_and_the_window_is_28_days(db):
     oats, kefir, apple, cake = _three_full_and_two_thin(db)
     once, old = _dish(db, "раз"), _dish(db, "давно")
+    edge = _dish(db, "край")
     _meal(db, _ago(2), (once,))
-    _meal(db, _ago(29), (old,))
-    _meal(db, _ago(30), (old,))
-    assert {"раз", "давно"}.isdisjoint(_names(_picked(db)))
-    _meal(db, _ago(27), (old,))  # 28 days before the day: inside
-    _meal(db, _ago(26), (old,))
-    assert "давно" in _names(_picked(db))
+    _meal(db, _ago(29), (old,))  # 29 days before the day: one day past the window
+    _meal(db, _ago(3), (old,))
+    _meal(db, _ago(28), (edge,))  # 28 days before the day: its first day
+    _meal(db, _ago(3), (edge,))
+    names = _names(_picked(db))
+    assert {"раз", "давно"}.isdisjoint(names)
+    assert "край" in names  # the window is exactly 28 days, both edges pinned
 
 
 def test_fewer_than_three_is_no_list(db):
@@ -543,6 +549,8 @@ def test_the_record_is_on_a_non_tbilisi_persons_own_day(db):
     (meal,) = _usual_meals(db)
     ny = ZoneInfo("America/New_York")
     assert meal.meal_time.replace(tzinfo=UTC).astimezone(ny).date() == YESTERDAY
+    # Noon in New York, not in the default zone or UTC: those fall on the same date.
+    assert meal.meal_time.replace(tzinfo=UTC) == datetime(2026, 11, 10, 17, tzinfo=UTC)
 
 
 def test_a_foreign_or_malformed_tap_writes_nothing(db):
@@ -557,13 +565,18 @@ def test_a_foreign_or_malformed_tap_writes_nothing(db):
     assert len(_usual_meals(db)) == 1  # the control: the owner's own tap writes
 
 
-def test_a_tick_after_changing_to_yes_is_refused(db):
+def test_a_tick_or_write_after_changing_to_yes_is_refused(db, caplog):
     row = _ready(db)
     screen = _tap(db, f"mq:a:{row.id}:part")
     tick = _data(screen, "кефир")
+    write = _data(_tap(db, tick), "➕ Записать (1)")
     _tap(db, f"mq:a:{row.id}:all")
-    stale = _tap(db, tick)
-    assert "кефир" not in _labels(stale)
+    with caplog.at_level("WARNING"):
+        stale = _tap(db, tick)
+        assert "кефир" not in _labels(stale)
+        assert "unknown or foreign data" in caplog.text  # refused, not a quiet redraw
+        _tap(db, write)  # the stale list's «Записать», after «Да»
+    assert _usual_meals(db) == []
 
 
 def test_a_long_name_is_cut_at_a_word():
@@ -647,3 +660,34 @@ def test_the_written_message_holds_its_meal_for_a_reply(db, factory, monkeypatch
     press(undo)
     db.expire_all()
     assert db.query(MealMessage).filter_by(chat_id=42, message_id=700).all() == []
+
+
+def test_a_failing_list_leaves_the_answer_saved_and_plain(db, monkeypatch, caplog):
+    row = _ready(db)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(usual_foods, "usual_foods", broken)
+    with caplog.at_level("ERROR"):
+        screen = _tap(db, f"mq:a:{row.id}:part")
+    assert "usual foods failed" in caplog.text
+    assert "Ответ сохранён" in screen.text and "кефир" not in _labels(screen)
+    db.expire_all()
+    fresh = db.get(MorningAnswer, row.id)
+    assert fresh.answer == "part" and fresh.suggested is None  # tried again next tap
+    monkeypatch.undo()
+    assert "кефир" in _labels(_tap(db, f"mq:a:{row.id}:part"))  # the control
+
+
+def test_a_stale_write_after_the_dish_went_still_shows_the_record(db):
+    row = _ready(db)
+    screen = _tap(db, f"mq:a:{row.id}:part")
+    write = _data(_tap(db, _data(screen, "кефир")), "➕ Записать (1)")
+    _tap(db, write)
+    kefir = db.query(PersonalFood).filter_by(canonical_name="кефир").one()
+    kefir.hidden_at = AT_10
+    db.commit()
+    again = _tap(db, write)
+    assert "↩️ Отменить" in _labels(again)  # the record, not an empty list
+    assert len(_usual_meals(db)) == 1
