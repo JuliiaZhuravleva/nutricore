@@ -93,6 +93,7 @@ from app.services.meal_words import STOP_WORDS  # noqa: F401 (the name tests rea
 from app.services.meal_words import _TODAY, _YESTERDAY, ADD, REMOVE, REPEAT, SaidTime
 from app.services.meal_words import correction as _correction
 from app.services.meal_words import matching as _matching
+from app.services.meal_words import refine as _refine
 from app.services.meal_words import message_name, part_times, said_name
 from app.services.meal_words import says_no as _says_no
 from app.services.meal_words import says_several, time_words, without_name
@@ -1171,12 +1172,33 @@ def _on_reply(
         _renews(db, came, user, line)
     elif heard:
         return None
+    elif refined := _refined(db, meal, text):
+        item, name = refined
+        line = _touching(
+            db,
+            user,
+            meal,
+            lambda: _swap(db, _keep(db, came, user), user, meal, item, name),
+        )
+        _renews(db, came, user, line)
     else:
         line = _touching(
             db, user, meal, lambda: _add(db, came, user, meal, text.strip())
         )
         _renews(db, came, user, line)
     return Route(LINE, line) if line else None
+
+
+def _refined(db, meal: Meal, text: str) -> Optional[tuple]:
+    """«салат был с маслом» in a reply: (that one dish, «салат с маслом»). Words that
+    name no dish of the meal, or several, are added as they always were."""
+    said = _refine(text)
+    if said is None:
+        return None
+    found = _matching(crud_meal_item.live(db, meal.id), said[0])
+    if len(found) != 1:
+        return None
+    return found[0], f"{found[0].name} {said[1]}"
 
 
 def _is_stop_word(text: str) -> bool:

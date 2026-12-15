@@ -30,26 +30,30 @@ the same card, where looking and fixing both happen. A dish on a plate of severa
 what is known of it: the amount said («2 шт», since the 12-09 fix), the dish in «🍲 Блюда»
 it is linked to, and the plate line. No new screen.
 
-**B. Taken from «🍲 Блюда» or new (12-02).** The logged line says it, one short line
-each, only when there is something to say: «🍲 Из твоих блюд: протеиновый коктейль» /
-«🆕 Новое в блюдах: коктейль с казеином». The reading rule gets sharper: an entry that
-names more than a saved dish (a brand, an ingredient, a variant) is not that dish; it
-becomes its own dish, named with what was said. Variants grouped under one dish in
-«🍲 Блюда» wait (they need their own screen).
+**B. A dish described closer than a saved one (12-02).** The reading rule got sharper:
+an entry that names more than a saved dish (a brand, a maker, a flavour, a main
+ingredient: «коктейль с казеином» against a saved «протеиновый коктейль») is not that
+dish; it becomes its own dish, named and counted from what was said. The logged line
+says so only then, in one line: «🆕 «коктейль с казеином» — новое блюдо, отдельно от
+«протеиновый коктейль»». A first dish with no near neighbour says nothing, and a dish
+taken from «🍲 Блюда» needs no line: its name on the record already is the saved one.
+Past meals keep their numbers (a new dish is a new row). Variants grouped under one dish
+in «🍲 Блюда» wait (they need their own screen).
 
-**C. Source data kept for good (12-04, question 2).** The web search's answer text is
-kept on the meal (capped), not only in the 60-day log. The photo reading adds one short
-sentence of what is in the photo, in the same call (no extra call). Shown nowhere yet;
-slice D reads them.
+**C. Source data kept for good (12-04, question 2).** The photo reading adds one short
+sentence of what the photo shows (at most 240 characters), in the same call, no extra
+call; the per-100 g numbers a web answer gave are kept on the meal too. Both land in the
+meal's resolution signals for good, not only in the 60-day log. Shown nowhere yet.
 
-**D. Change by words (12-04, question 3).** A reply to a meal's message that is not a
-time, grams or a clear «ещё / убери / не X, а Y» goes to the model with everything known
-about the meal: the words, each dish with its amount, grams, numbers and source, the
-photo sentence, the web answer. It answers with changes: a dish re-read under a new name
-(«салат» → «салат с маслом», new numbers), a dish added or removed, or «not about this
-meal» (then it is a new meal, as today). Applied through record events, so «↩️ Отменить»
-works; the answer says what changed: «✏️ Салат → салат с маслом». One model call, which
-replaces today's read of the added words, so no extra cost.
+**D. Change by words (12-04, question 3).** A reply to a meal's message of the form
+«<dish> был(а) с / без / из / на …» («салат был с маслом», «кофе был без сахара») renames
+that one dish («салат» → «салат с маслом»), reads its numbers again in the background, and
+answers «Заменено в приёме …: салат → салат с маслом.» with «↩️ Отменить». Only in a reply:
+a loose message never changes an earlier meal unasked. Words that name no dish of the
+meal, or several, are added as a dish, as before; so are other phrasings («в салате было
+масло»). No new model call: the background read is the one any new dish name already
+gets. A model reading any phrasing against the whole meal is left for later; it would be
+one more call per such reply.
 
 **E. The diet and meat dishes (12-04, question 1).** Owner's call, asked with options;
 nothing is built before the answer.

@@ -481,6 +481,25 @@ def correction(text: str) -> Optional[tuple]:
     return (found[0], name, found[2]) if name else None
 
 
+# «салат был с маслом»: what a dish was made with, said of it in a reply (04.12). Only
+# a preposition after «был» counts, so «суп был вкусный» and «я была в кафе» stay what
+# they were; and only a reply to the meal reads it, never a loose message.
+_REFINE = re.compile(r"(.+?)\s+был[аои]?\s+((?:с|со|без|из|на)\s+.+)", _WORDS)
+
+
+def refine(text: str) -> Optional[tuple]:
+    """(the dish's words, what it was with): «салат был с маслом» → («салат», «с
+    маслом»). Which dish the words are is the caller's to find."""
+    body = text.strip()
+    if body.endswith("?"):
+        return None
+    match = _REFINE.fullmatch(body)
+    if match is None:
+        return None
+    dish, rest = match.group(1).strip(_NAME_EDGE), match.group(2).strip(_NAME_EDGE)
+    return (dish, rest) if dish and rest else None
+
+
 def _stem(word: str) -> str:
     word = _plain(word)
     return word[: max(3, len(word) - 2)]
