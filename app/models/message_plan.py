@@ -20,7 +20,7 @@ UTC = datetime.timezone.utc
 
 # reading → done | failed | single (it fell back to one meal, as before plans).
 STATUSES = ("reading", "done", "failed", "single")
-WANTS = ("dish", "meals")
+WANTS = ("dish", "meals", "fix")
 
 
 def _now() -> datetime.datetime:

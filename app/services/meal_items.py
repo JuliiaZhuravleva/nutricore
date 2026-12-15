@@ -18,6 +18,7 @@ plain JSON column does not notice a change in place, or the day card and the num
 disagree.
 """
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -103,6 +104,8 @@ _ITEM_FIELDS = (
     "by_user",
     "replaced_by_item_id",
 )
+logger = logging.getLogger(__name__)
+
 _MEAL_FIELDS = (*FIELDS, "numbers_basis", "plate_totals", "description")
 _MEAL_JSON = ("nutrients", "ai_analysis")
 _TIME_FIELDS = ("time_precision", "time_source", "time_phrase")
@@ -2282,6 +2285,70 @@ def _still_holds(db: Session, meal: Meal, event: RecordEvent) -> bool:
 
 
 _NO_UNDO = ("join", "split")  # ➖ Отделить and 🔗 Объединить are their ways back
+
+
+def undo_together(db: Session, user_id: int, event_ids: list) -> Change:
+    """The changes one message made to one meal, back at once (stage 9, fix by words).
+
+    Only while the latest of them is still the meal's latest change and still holds
+    what it wrote: numbers that arrived for a new dish afterwards were written into
+    that latest event (``fill_numbers``), so a later dish of the same message is no
+    obstacle. Each event gets its own way-back event, so a second tap finds them done.
+    """
+    events = [crud_record_event.get(db, e) for e in sorted(set(event_ids))]
+    if (
+        not events
+        or any(e is None or e.user_id != user_id or e.meal_id is None for e in events)
+        or len({e.meal_id for e in events}) != 1
+    ):
+        return Change(STALE)
+    meal = crud_meal.get_any(db, events[0].meal_id)
+    if meal is None:
+        return Change(STALE)
+    newest = events[-1]
+    latest = db.scalars(
+        select(RecordEvent.id)
+        .where(RecordEvent.meal_id == meal.id)
+        .order_by(RecordEvent.id.desc())
+        .limit(1)
+    ).first()
+    if any(
+        e.kind in _NO_UNDO or set(e.after or {}) != {"meal", "items"} for e in events
+    ):
+        why = "kind"
+    elif latest != newest.id:
+        why = "later change"
+    elif not _still_holds(db, meal, newest):
+        why = "not as written"
+    else:
+        why = ""
+    if why:
+        logger.info("Undo of %d changes refused: %s", len(events), why)
+        return Change(REFUSED, meal)
+
+    def write() -> Change:
+        for event in reversed(events):
+            _put_back(db, meal, event)
+        meal.rev = (meal.rev or 0) + 1
+        meal.updated_at = datetime.now(UTC)
+        db.flush()
+        back = None
+        for event in events:
+            items = [crud_meal_item.get(db, int(key)) for key in event.after["items"]]
+            back = crud_record_event.add(
+                db,
+                user_id=user_id,
+                kind=_undo_kind(event.kind),
+                meal_id=meal.id,
+                food_id=event.food_id,
+                before=event.after,
+                after=_meal_state(meal, items),
+                undoes_event_id=event.id,
+            )
+        db.commit()
+        return Change(DONE, meal, back)
+
+    return _rolled_back(db, write)
 
 
 def undo(db: Session, user_id: int, event_id: int) -> Change:
