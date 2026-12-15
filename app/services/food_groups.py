@@ -11,6 +11,7 @@ is never named: tags say what was there, not what was missing.
 """
 
 import logging
+import re
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,12 @@ def ordered(keys) -> list:
     """Known group keys, each once, in the order every screen shows them."""
     wanted = set(keys)
     return [key for key in GROUPS if key in wanted]
+
+
+AMOUNT_MAX = 40  # «2 шт», «пачка»: a short amount, never a sentence
+# Weight is not an amount here: grams are the item's own, and a person who types new
+# grams would see the model's next to them («паста, 200 г · 150 г»).
+_WEIGHT = re.compile(r"\s*~?\d+(?:[.,]\d+)?\s*(?:г|гр|грамм\w*|мл|кг|л)\.?\s*$", re.I)
 
 
 def clean_items(raw: Any) -> list:
@@ -60,7 +67,11 @@ def clean_items(raw: Any) -> list:
         known = [g for g in groups if isinstance(g, str) and g in GROUPS]
         if len(known) != len(groups):
             logger.warning("food_items: dropped unknown groups in %r", groups)
-        items.append({"name": name.strip(), "groups": ordered(known)})
+        item = {"name": name.strip(), "groups": ordered(known)}
+        amount = entry.get("amount")
+        if isinstance(amount, str) and amount.strip() and not _WEIGHT.match(amount):
+            item["amount"] = amount.strip()[:AMOUNT_MAX]
+        items.append(item)
     return items
 
 

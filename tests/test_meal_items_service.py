@@ -24,7 +24,7 @@ from app.schemas.meal import MealCreate
 from app.services import ai_call_log_service as log_service
 from app.services import day_card, favorites
 from app.services import inbound_message_service as im_service
-from app.services import meal_items, model_selection
+from app.services import meal_card, meal_items, model_selection
 from app.services import telegram as tg
 from app.services.product_lookup_service import ResolutionResult
 from app.services.stats_screen import _meal_name, _sum
@@ -89,7 +89,7 @@ def _confirm(draft):
     assert wire.seen()[-1].startswith("Записан обед")
 
 
-def _draft(foods, calories=500.0, **fields):
+def _draft(foods, calories=500.0, food_items=None, **fields):
     nutrition = {
         "foods": foods,
         "calories": calories,
@@ -98,6 +98,8 @@ def _draft(foods, calories=500.0, **fields):
         "carbs": 60.0,
         "portion": "250г",
     }
+    if food_items is not None:
+        nutrition["food_items"] = food_items
     return {"nutrition": nutrition, "description": ", ".join(foods), **fields}
 
 
@@ -189,6 +191,35 @@ def test_several_foods_give_one_item_per_name_and_a_plate(Session, db, owner, de
     # Dish lines carry no numbers of their own: nothing is split by share.
     assert all(item.base_calories is None for item in items)
     assert {item.numbers_source for item in items} == {"plate_share"}
+
+
+def test_a_line_of_several_shows_its_own_amount(Session, db, owner, delay):
+    # a plate of several: «два пирога» must not come out as one пирог
+    items_read = [
+        {"name": "пирог", "groups": [], "amount": "2 шт"},
+        {"name": "крекеры", "groups": []},
+    ]
+    _confirm(_draft(["пирог", "крекеры"], food_items=items_read))
+
+    meal = _only_meal(db)
+    items = crud_meal_item.live(db, meal.id)
+    assert [(item.name, item.amount_text) for item in items] == [
+        ("пирог", "2 шт"),
+        ("крекеры", None),
+    ]
+    assert meal_card._dish_line(items[0]) == "пирог, 2 шт"
+
+
+def test_a_single_dish_takes_no_amount_line(Session, db, owner, delay):
+    # control: one dish is the plate, its portion is the meal's own
+    _confirm(
+        _draft(
+            ["пирог"], food_items=[{"name": "пирог", "groups": [], "amount": "2 шт"}]
+        )
+    )
+
+    (item,) = crud_meal_item.live(db, _only_meal(db).id)
+    assert item.amount_text is None
 
 
 def test_plate_numbers_are_not_written_under_one_food_name(Session, db, owner, delay):
