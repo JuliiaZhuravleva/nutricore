@@ -189,3 +189,9 @@ A «Да» answer alone is too rare to define full days (most mornings go unansw
   time; this one checks only whose it is and which answer made it.
 - The median that judges an unanswered day counts only meals with at least one saved dish.
   It ranks dishes; it does not decide what is written.
+- From the deep review (15.12), structure only, no behaviour: the two meal queries
+  (`usual_foods._rows`, `morning._written`) sit in services, as the evening ⭐ query in
+  `reminders` does, and nearly repeat it; one `crud` query could serve both. The list's
+  write and undo could leave `morning.py` for a module of their own, which would also
+  drop the local `reminders` import. A stale «Записать» that finds the record already
+  there still says «Записано».

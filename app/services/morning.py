@@ -6,7 +6,7 @@
     ✏️ → the three answers again, on the same message
     ✖ → off for this person: [✅ ОК] / [☀️ Вернуть вопрос]; ☀️ → on again
     «Частично» / «Почти нет» → under the answer, up to six usual foods (stage 7), one a
-      row: a tap ticks or unticks, [✅ Записать (N)] writes the ticked ones on that day
+      row: a tap ticks or unticks, [➕ Записать (N)] writes the ticked ones on that day
       with no clock, then «✓ Записано на …» with [✅ ОК] / [↩️ Отменить]
 
 It goes out at 10:00 on the person's own clock, silently, about the local day before
@@ -46,7 +46,7 @@ from app.services import (
 )
 from app.services.access_control import may_receive
 from app.services.close_row import ok_row
-from app.services.day_card import local_time
+from app.services.day_card import DAY_ONLY, local_time
 from app.services.favorites import Screen
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,6 @@ ALL, PART, LITTLE = "all", "part", "little"
 ANSWERS = {ALL: "да", PART: "частично", LITTLE: "почти нет"}
 STOP = "stop"  # the row's answer when ✖ was tapped before any answer
 USUAL_KEY = "morning_answer_id"  # resolution_signals of a meal the ☀️ list wrote
-DAY_ONLY = "day_only"  # Meal.time_precision: a day, no clock
 LOG_TOAST = "Записано"
 
 _BUTTONS = ((ALL, "👍 Да"), (PART, "✍️ Частично"), (LITTLE, "✋ Почти нет"))
@@ -259,7 +258,12 @@ def _suggest(db, user: User, row: MorningAnswer) -> None:
     if row.suggested is not None:
         return
     zone = settings_screen.user_zone(user)
-    found = usual_foods.usual_foods(db, user, row.day, zone)
+    try:
+        found = usual_foods.usual_foods(db, user, row.day, zone)
+    except Exception:  # the list is a bonus: the answer is saved, it stays plain
+        db.rollback()
+        logger.exception("morning: row %s usual foods failed, no list", row.id)
+        return  # ``suggested`` stays NULL, so the next answer tap tries again
     row.suggested = [dish.dish_id for dish in found]
     db.commit()
 
@@ -356,12 +360,15 @@ def _v_tick(t, data: str, rid: str, raw: str) -> Screen:
 def _v_write(t, data: str, rid: str, raw: str) -> Screen:
     row = _own_row(t, data, rid)
     mask = _mask(t, data, row, raw)
-    dishes = _ticked(t.db, row, mask)
-    if not dishes:  # every ticked dish was hidden or merged since the list was drawn
-        logger.info("morning: row %s ticked dishes all gone, nothing written", row.id)
-        return replace(answered_view(row, t.db, 0), toast="")
-    meal = _written(t.db, row)
+    meal = _written(t.db, row)  # first: a record stands even if its dishes went since
     if meal is None:
+        dishes = _ticked(t.db, row, mask)
+        # every ticked dish was hidden or merged since the list was drawn
+        if not dishes:
+            logger.info(
+                "morning: row %s ticked dishes all gone, nothing written", row.id
+            )
+            return replace(answered_view(row, t.db, 0), toast="")
         from app.services import reminders  # reminders imports this module
 
         zone = settings_screen.user_zone(t.user)
