@@ -525,12 +525,31 @@ def _record_text(
         first += f" {note}"
     lines = (
         first,
+        _new_dishes_line(db, meal),
         M4T_READING if reading else None,
         M1B_HINT if hint else None,
         M4C_VOICE_HINT if voice_hint else None,
         cost,
     )
     return "\n".join(line for line in lines if line)
+
+
+NEW_VARIANT = "🆕 «{new}» — новое блюдо, отдельно от «{near}»"
+NEW_VARIANTS_SHOWN = 2
+
+
+def _new_dishes_line(db, meal: Meal) -> Optional[str]:
+    """02.12: a dish described closer than one already in «🍲 Блюда» became its own;
+    the line says so, and which one it stands apart from. Taken from a saved dish, the
+    meal's line already shows that dish's name."""
+    pairs = meal_items.new_variants(db, meal)[:NEW_VARIANTS_SHOWN]
+    if not pairs:
+        return None
+    lines = [
+        NEW_VARIANT.format(new=html.escape(new), near=html.escape(near))
+        for new, near in pairs
+    ]
+    return "<i>" + "\n".join(lines) + "</i>"
 
 
 def _draft_text(

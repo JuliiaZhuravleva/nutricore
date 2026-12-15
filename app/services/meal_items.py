@@ -1066,6 +1066,57 @@ def save_exact(
     return _rolled_back(db, write)
 
 
+def _naive(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=None) if moment.tzinfo else moment
+
+
+# Words of a dish's name that say what it is: «коктейль», «протеиновый»; not «с», «и».
+_NAME_WORD = re.compile(r"[^\W\d_]{4,}")
+_STEM = 5
+
+
+def _stems(name: str) -> set:
+    return {word.casefold()[:_STEM] for word in _NAME_WORD.findall(name or "")}
+
+
+def new_variants(db: Session, meal: Meal) -> list:
+    """(new dish's name, the older dish it stands next to) for each dish this meal put
+    in «🍲 Блюда» beside one of the same kind (owner's note 02.12: «новый создаётся, не
+    новый — нет прозрачности»). A dish is new when it was made with this meal (its row
+    is no older than the meal's), so a redraw of this line says the same; it stands next to an older live dish whose name shares a word
+    («коктейль с казеином» and «протеиновый коктейль»). A new dish with no such
+    neighbour says nothing: a person's first meals make nothing but new dishes."""
+    if meal.created_at is None:
+        return []
+    made = _naive(meal.created_at)
+    new = []
+    for item in crud_meal_item.live(db, meal.id):
+        dish = (
+            db.get(PersonalFood, item.personal_food_id)
+            if item.personal_food_id
+            else None
+        )
+        if dish is None or dish.created_at is None or _naive(dish.created_at) < made:
+            continue
+        if all(dish.id != seen.id for seen in new):
+            new.append(dish)
+    if not new:
+        return []
+    older = [
+        dish
+        for dish in crud_personal_food.list_live(db, meal.user_id)
+        if dish.created_at is not None and _naive(dish.created_at) < made
+    ]
+    out = []
+    for dish in new:
+        stems = _stems(dish.canonical_name)
+        near = [old for old in older if stems & _stems(old.canonical_name)]
+        if near:
+            near.sort(key=lambda old: -(old.times_used or 0))
+            out.append((dish.canonical_name, near[0].canonical_name))
+    return out
+
+
 def numbers_tag(meal: Meal) -> Optional[str]:
     """The source tag of a meal written from the person's dishes."""
     if meal.resolution_source != EXACT_NAME_SOURCE or meal.calories is None:
