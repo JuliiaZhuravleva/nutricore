@@ -1878,6 +1878,40 @@ def _after_undo(
     return _card(t, meal, back, **shown)
 
 
+def _v_undo_all(t: _Tap, data: str, eids: str, back: str) -> Screen:
+    """One «↩️ Вернуть» for every change one message made to one meal (stage 9).
+    A second tap shows the meal as it is."""
+    ids = [int(e) for e in eids.split(".")]
+    events = [_row(t.db, RecordEvent, e) for e in ids]
+    if (
+        t.user is None
+        or any(e is None or e.user_id != t.user.id or e.meal_id is None for e in events)
+        or len({e.meal_id for e in events}) != 1
+    ):
+        return _unknown(t, data)
+    meal = _row(t.db, Meal, events[0].meal_id)
+    if meal is None:
+        return _unknown(t, data)
+    done = t.db.scalars(
+        select(RecordEvent.id).where(RecordEvent.undoes_event_id.in_(ids))
+    ).first()
+    if done is not None:
+        if meal.deleted_at:
+            return _already_removed(t, meal, back)
+        return _card(t, meal, back)
+    change = meal_items.undo_together(t.db, t.user.id, ids)
+    if change.status == meal_items.REFUSED:
+        if meal.deleted_at:
+            return _stale_meal(t)
+        return _card(t, meal, back, notice=meal_items.UNDO_REFUSED)
+    if change.status != meal_items.DONE:
+        return _unknown(t, data)
+    t.db.refresh(meal)
+    if meal.deleted_at:
+        return _removed_screen(t, meal, change.event.id, back)
+    return _card(t, meal, back, notice=UNDONE)
+
+
 def _v_undo(t: _Tap, data: str, eid: str, back: str) -> Screen:
     event = _row(t.db, RecordEvent, int(eid))
     if (
@@ -2243,6 +2277,7 @@ _VERBS: tuple = (
     (re.compile(rf"ml:g:{_ID}:{_BACK}"), _v_grams),
     (re.compile(rf"ml:x:{_ID}:{_BACK}"), _v_remove),
     (re.compile(rf"ml:d:{_ID}:{_BACK}"), _v_delete),
+    (re.compile(r"ml:uu:(\d{1,18}(?:\.\d{1,18}){1,3}):(r)"), _v_undo_all),
     (re.compile(rf"ml:u:{_ID}:{_BACK_TIME}"), _v_undo),
     (re.compile(rf"ml:t:{_ID}:{_BACK_TIME}"), _v_time),
     (re.compile(rf"ml:ts:{_ID}:(\d{{1,12}}):(e|a|d|y|p|s):{_BACK_TIME}"), _v_time_set),

@@ -13,6 +13,8 @@ from typing import Optional
 from app.services.meal_words import says_several
 
 DISH, MEALS = "dish", "meals"
+# A reply that says what to change in the meal it answers (``meal_fix``).
+FIX = "fix"
 
 # On the plain text (casefold, ё → е). «одно и то же» may be food's («ел одно и то же
 # весь день»): the planner tells, and says ``meal`` then.

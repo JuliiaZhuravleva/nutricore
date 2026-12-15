@@ -76,12 +76,14 @@ from app.services import (
     invites,
     meal_card,
     meal_draft,
+    meal_fix,
     meal_items,
     morning,
     owner_buttons,
     people_screen,
     plan_screen,
     plan_service,
+    plan_words,
     portion_suggestions,
     reminders,
     routines,
@@ -1781,6 +1783,8 @@ async def _plan_read(plan_id: int, line_id: Optional[int] = None) -> tuple:
         ask = plan_service.ask_of(db, plan_id, line_id)
     if ask is None:
         return None, None
+    if ask.want == plan_words.FIX:
+        return ask, await _fix_read(plan_id, ask)
     try:
         with attribute_to(ask.telegram_id), metering():
             checked = await plan_service.read(
@@ -1805,8 +1809,87 @@ def _gives_back(ask, checked) -> bool:
     return plan_service.gives_back(ask.want, ask.text, checked)
 
 
+async def _fix_read(plan_id: int, ask):
+    """A reply's words about its meal, read: None when the model failed."""
+    with SessionLocal() as db:
+        seen = meal_fix.seen_of(db, ask)
+    if seen is None:
+        return meal_fix.Fixed(gone=True)
+    try:
+        with attribute_to(ask.telegram_id), metering():
+            return await meal_fix.read(
+                telegram_service.openai_service,
+                ask.text,
+                seen,
+                telegram_id=ask.telegram_id,
+                input_ref=f"plan:{plan_id}",
+            )
+    except Exception as e:
+        logger.warning("Fix %s not read: %s", plan_id, type(e).__name__)
+        return None
+
+
+async def _fix_done(application: Application, ask, fixed) -> None:
+    """The changes a reply's words asked for, on its «читаю…» line; 🔁 only when the
+    model failed. Lines that could not be checked say «ничего не изменено»."""
+    bot, came = application.bot, ask.came
+    if fixed is None:
+        with SessionLocal() as db:
+            line = plan_service.fail(db, ask.plan_id)
+        if line is not None:
+            await _put_failed(
+                bot, ask.plan_id, came.chat_id, came.message_id, ask.line_id, line
+            )
+        return
+    with SessionLocal() as db:
+        shown = meal_fix.execute(db, ask.plan_id, fixed, came)
+    if shown is None:
+        return
+    line = shown.line
+    sent = await _put(bot, came.chat_id, came.message_id, ask.line_id, line)
+    _mapped(came.chat_id, sent, line, line.view)
+    try:
+        with SessionLocal() as db:
+            plan_service.shown(db, ask.plan_id, [], sent)
+    except Exception as e:
+        logger.error("Fix %s line not kept: %s", ask.plan_id, _failed(e))
+    await _retouch(bot, came.chat_id, line.retouch)
+    if shown.fills:
+        _keep_task(
+            application.create_task(_fill_fix_dishes(shown.fills, came.telegram_id))
+        )
+
+
+async def _fill_fix_dishes(fills: list, telegram_id: int) -> None:
+    """The new names of one fix, one after another: each written fill moves the meal
+    one rev on, and the next expects exactly that, so a change the person makes in
+    between still stops them (as N4's single fill)."""
+    moved = 0
+    for fill in fills:
+        try:
+            with attribute_to(telegram_id):
+                nutrition = await _analyze_and_parse(
+                    kind="text",
+                    payload=fill.name,
+                    input_ref=fill.name,
+                    telegram_id=telegram_id,
+                )
+            with SessionLocal() as db:
+                if meal_items.fill_numbers(
+                    db, fill.item_id, fill.rev + moved, fill.event_id, nutrition
+                ):
+                    moved += 1
+                else:
+                    logger.info("Fixed dish left without numbers: not written")
+        except Exception as e:
+            logger.warning("Fixed dish left without numbers: %s", type(e).__name__)
+
+
 async def _plan_done(application: Application, ask, checked) -> None:
     bot, came = application.bot, ask.came
+    if ask.want == plan_words.FIX:
+        await _fix_done(application, ask, checked)
+        return
     if _gives_back(ask, checked):
         await _plan_single(application, ask)
         return

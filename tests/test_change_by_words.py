@@ -118,10 +118,13 @@ def test_the_changed_dish_gets_its_numbers_read_again(
         (("салат овощной", "салат с тунцом"), "салат был с маслом"),  # several
     ],
 )
-def test_control_other_words_are_still_added(db, owner, reader, clock, names, words):
+def test_control_other_words_go_to_the_model(db, owner, reader, clock, names, words):
+    # Not the «X был с Y» rule's: since stage 9 the model reads them (here: none).
     meal = _meal_now(db, owner, names=names, minutes_ago=30)
+    reader.plan = "none"
     send(text(words, reply_to_message=_mapped(db, meal)))
-    assert _names(db, meal) == [*names, words]
+    assert _names(db, meal) == list(names)
+    assert len(reader.planned) == 1
 
 
 def test_the_said_part_ends_where_the_next_thought_starts():

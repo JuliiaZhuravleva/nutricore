@@ -45,6 +45,7 @@ from app.services import (
     ai_errors,
     food_groups,
     meal_card,
+    meal_fix,
     meal_items,
     plan_words,
     reminders,
@@ -1067,7 +1068,7 @@ class Route:
     tick: Optional[str] = None
     note: Optional[str] = None
     words: Optional[str] = None  # NEW_MEAL: the food, without what was said to the meal
-    plan: Optional[str] = None  # PLAN: plan_words.DISH or MEALS
+    plan: Optional[str] = None  # PLAN: plan_words.DISH, MEALS or FIX
     retouch: Optional[meal_card.Retouch] = None  # SILENT: a message of ours to redraw
 
 
@@ -1106,7 +1107,12 @@ def _reply_on_deleted(
 
 
 def _on_reply(
-    db, came: Incoming, user: User, meal: Meal, heard: bool = False
+    db,
+    came: Incoming,
+    user: User,
+    meal: Meal,
+    heard: bool = False,
+    plan: bool = False,
 ) -> Optional[Route]:
     """Row 4. A bare time before bare grams: «12:10» is no number. None: this reply is
     none of the meal's business, and the rows below decide. ``heard``: the words of a
@@ -1164,6 +1170,16 @@ def _on_reply(
             lambda: _swap(db, _keep(db, came, user), user, meal, item, name),
         )
         _renews(db, came, user, line)
+    elif (
+        plan
+        and came.forward_date is None
+        and meal_fix.asks_fix(text)
+        and crud_meal_item.live(db, meal.id)
+    ):
+        # Words about the meal's dishes that no fixed phrasing caught: the model reads
+        # them into checked changes (stage 9). A meal from before dishes has nothing
+        # to number, so its words are added as before.
+        return Route(PLAN, plan=plan_words.FIX)
     else:
         line = _touching(
             db, user, meal, lambda: _add(db, came, user, meal, text.strip())
@@ -1306,7 +1322,14 @@ def route_text(
         # is no «добавь» to a meal.
         return Route(PLAN, plan=plan_words.DISH)
     if target is not None and (send is None or _for_the_star(came, user)):
-        route = _on_reply(db, came, user, target, heard=heard is not None)
+        route = _on_reply(
+            db,
+            came,
+            user,
+            target,
+            heard=heard is not None,
+            plan=plan and not as_food,
+        )
         if route is not None:
             return route
     if plan and not as_food and _routine_words_in_plan(db, came, user, text):

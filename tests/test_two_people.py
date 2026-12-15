@@ -367,9 +367,19 @@ def _world(db) -> SimpleNamespace:
     dish_tidy_screen.handle_callback(db, A, "dt:o", message_id=7700 + 50)
     tidy = db.scalar(select(DishTidyBatch.id).where(DishTidyBatch.user_id == a.id))
     assert tidy is not None
+    # Two changes of one message to one meal, for one «↩️ Вернуть» (stage 9).
+    pair_meal = _meal(db, a, soup, ago(hours=37), f"{MARK} пара")
+    pair_item = crud_meal_item.live(db, pair_meal.id)[0]
+    pair = [
+        meal_items.set_grams(db, a.id, pair_item.id, g).event.id for g in (200, 210)
+    ]
+    b_event = meal_items.set_grams(db, b.id, b_item.id, 99).event.id
+
     return SimpleNamespace(
         a=a,
         b=b,
+        pair=pair,
+        b_event=b_event,
         lunch=lunch.id,
         item=item.id,
         near=near.id,
@@ -561,6 +571,7 @@ PROBES = {
     "ml:x": lambda w: f"ml:x:{w.item}:r",
     "ml:d": lambda w: f"ml:d:{w.lunch}:r",
     "ml:u": lambda w: f"ml:u:{w.event}:r",
+    "ml:uu": lambda w: f"ml:uu:{w.pair[0]}.{w.pair[1]}:r",
     "ml:t": lambda w: f"ml:t:{w.lunch}:r",
     "ml:ts": lambda w: f"ml:ts:{w.lunch}:{w.at}:e:r",
     "ml:pk": lambda w: f"ml:pk:{w.lunch}:a:r:0",
@@ -620,6 +631,7 @@ ON_MESSAGE = {"ml:kw": CHOOSER, "ml:kn": CHOOSER}
 # B's id beside A's: the owner of one must not let the other through.
 MIXED = {
     "ml:pa": lambda w: f"ml:pa:{w.b_meal}:{w.soup}:r",
+    "ml:uu": lambda w: f"ml:uu:{w.b_event}.{w.pair[1]}:r",
     "ml:pr": lambda w: f"ml:pr:{w.b_item}:{w.soup}:r",
     "ml:j": lambda w: f"ml:j:{w.b_meal}:{w.near}:r",
     "ml:j reversed": lambda w: f"ml:j:{w.near}:{w.b_meal}:r",
