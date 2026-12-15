@@ -717,3 +717,11 @@ def test_the_retag_call_sends_only_the_foods_and_the_rule():
     messages = _create_kwargs(service)["messages"]
     assert '"legumes"' in messages[0]["content"]
     assert messages[1]["content"] == '["тофу", "рис"]'
+
+
+def test_the_photo_call_asks_for_one_sentence_of_what_is_seen():
+    """04.12: what the photo showed is kept with the meal; the field must be asked."""
+    service = _service_with_mock_client()
+    asyncio.run(service.analyze_food_image("https://example.test/food.jpg"))
+    system_prompt = _create_kwargs(service)["messages"][0]["content"]
+    assert '"seen": string|null' in system_prompt

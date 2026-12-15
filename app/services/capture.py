@@ -93,6 +93,8 @@ from app.services.meal_words import STOP_WORDS  # noqa: F401 (the name tests rea
 from app.services.meal_words import _TODAY, _YESTERDAY, ADD, REMOVE, REPEAT, SaidTime
 from app.services.meal_words import correction as _correction
 from app.services.meal_words import matching as _matching
+from app.services.meal_words import naming as _naming
+from app.services.meal_words import refine as _refine
 from app.services.meal_words import message_name, part_times, said_name
 from app.services.meal_words import says_no as _says_no
 from app.services.meal_words import says_several, time_words, without_name
@@ -184,7 +186,7 @@ M2B_SPLIT = (
     "Вернуть как было можно кнопкой «↩️ Вернуть»."
 )
 
-FIX = "✏️ Исправить"
+FIX = "🔍 Открыть"
 TIME = "🕐 Время"
 UNDO = "↩️ Вернуть"
 SPLIT = "➖ Отделить"
@@ -525,6 +527,7 @@ def _record_text(
         first += f" {note}"
     lines = (
         first,
+        meal_card.new_dishes_line(db, meal),
         M4T_READING if reading else None,
         M1B_HINT if hint else None,
         M4C_VOICE_HINT if voice_hint else None,
@@ -1152,12 +1155,36 @@ def _on_reply(
         _renews(db, came, user, line)
     elif heard:
         return None
+    elif refined := _refined(db, meal, text):
+        item, name = refined
+        line = _touching(
+            db,
+            user,
+            meal,
+            lambda: _swap(db, _keep(db, came, user), user, meal, item, name),
+        )
+        _renews(db, came, user, line)
     else:
         line = _touching(
             db, user, meal, lambda: _add(db, came, user, meal, text.strip())
         )
         _renews(db, came, user, line)
     return Route(LINE, line) if line else None
+
+
+def _refined(db, meal: Meal, text: str) -> Optional[tuple]:
+    """«салат был с маслом» in a reply: (that one dish, «салат с маслом»). Words that
+    name no dish of the meal, or several, are added as they always were."""
+    said = _refine(text)
+    if said is None:
+        return None
+    found = _naming(crud_meal_item.live(db, meal.id), said[0])
+    if len(found) != 1:
+        return None
+    item, rest = found[0], said[1]
+    if rest.casefold() in item.name.casefold():  # said already: no «с маслом с маслом»
+        return item, item.name
+    return item, f"{item.name} {rest}"
 
 
 def _is_stop_word(text: str) -> bool:

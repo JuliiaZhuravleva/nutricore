@@ -235,7 +235,7 @@ def test_a_text_is_a_draft_on_a_real_row_with_the_exact_screen(
     assert done["text"] == M10B
     assert done["parse_mode"] == "HTML"
     assert _labels(done) == [
-        ["✅ Записать", "✏️ Исправить"],
+        ["✅ Записать", "🔍 Открыть"],
         ["🕐 Время", "🗑 Не записывать"],
     ]
     mid = meal.id
@@ -902,7 +902,7 @@ def test_a_voice_draft_keeps_the_way_to_what_was_heard(db, owner):
     if meal_card.heard_of(db, meal.id) is None:
         pytest.fail("the fixture did not make a heard voice")
     rows = meal_card.line_markup(db, meal).inline_keyboard
-    assert [b.text for b in rows[0]] == ["✅ Записать", "✏️ Исправить"]
+    assert [b.text for b in rows[0]] == ["✅ Записать", "🔍 Открыть"]
     assert [b.text for b in rows[1]] == ["🕐 Время", "🗑 Не записывать"]
     assert [b.text for b in rows[2]] == ["🎙 Текст"]
 

@@ -1497,7 +1497,7 @@ def test_a_line_that_reads_the_same_still_gets_the_fix_for_its_one_dish(
     db, owner, reader
 ):
     """Typed words leave the text as it was, but the items came only with the read: the
-    M1 rule «with one dish, ✏️ Исправить is ml:i» has to reach the line all the same."""
+    M1 rule «with one dish, 🔍 Открыть is ml:i» has to reach the line all the same."""
     _hint_seen(db, owner)
     reader.answer = {**NUTRITION, "foods": ["суп"]}
     wire = send(text("суп"))

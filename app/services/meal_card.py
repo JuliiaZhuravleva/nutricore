@@ -1,6 +1,6 @@
 """A meal's own card, prefix ``ml:`` (stage 5, slice N).
 
-    ✏️ Исправить, 🍽 Приём, a clock chip on Приёмы → <b>🍽 Приём, пн 26 октября, 13:20</b>
+    🔍 Открыть, 🍽 Приём, a clock chip on Приёмы → <b>🍽 Приём, пн 26 октября, 13:20</b>
     [рис] [курица] [овощи]         a dish (N2): quantity, grams, replace, remove, ⭐
     [➕ Блюдо] [🕐 Время] [🗑 Удалить]
     [🔢 Цифры] [Ещё ›]
@@ -134,8 +134,8 @@ STALE_MEAL = "<i>Этого приёма уже нет, вот сегодняш�
 STALE_DISH = "<i>Этого блюда в приёме уже нет.</i>"
 STALE_PICK = "<i>Этого блюда уже нет в списке.</i>"
 UNDONE = "<i>✓ Возвращено</i>"
-PLATE_LINE = "Цифры посчитаны на всю тарелку."
-PLATE_KEPT = "Цифры посчитаны на всю тарелку, поэтому не менялись."
+PLATE_LINE = "Калории посчитаны на всё вместе, не по блюдам."
+PLATE_KEPT = "Калории посчитаны на всё вместе, поэтому не менялись."
 HINT = "<i>Нажми на блюдо, чтобы поправить.</i>"
 HOW = (
     "Считается от первой записи: ½ — вдвое меньше, ×1 — столько же, ×2 — вдвое больше."
@@ -805,6 +805,10 @@ def _dish(
             lines.append(tag)
         lines.append(HOW)
     elif item.numbers_source == "plate_share":
+        # 01.12: a dish of a plate says what is known of it, the plate's source too
+        source = None if t.simple else _source_line(meal)
+        if source:
+            lines.append(source)
         lines.append(PLATE_LINE)
     else:
         lines.append("Цифры не посчитаны.")
@@ -1333,7 +1337,7 @@ def _draft_markup(db, meal: Meal, heard_open: bool) -> InlineKeyboardMarkup:
     rows = [
         [
             _button(RECORD, f"ml:ok:{meal.id}"),
-            _button("✏️ Исправить", f"ml:o:{meal.id}:r"),
+            _button("🔍 Открыть", f"ml:o:{meal.id}:r"),
         ],
         [
             _button("🕐 Время", f"ml:t:{meal.id}:r"),
@@ -1356,7 +1360,7 @@ def line_markup(
     items = crud_meal_item.live(db, meal.id)
     fix = f"ml:i:{items[0].id}:r" if len(items) == 1 else f"ml:o:{meal.id}:r"
     row = [
-        _button("✏️ Исправить", fix),
+        _button("🔍 Открыть", fix),
         _button("🕐 Время", f"ml:t:{meal.id}:r"),
     ]
     if heard_of(db, meal.id) is not None:
@@ -1364,6 +1368,29 @@ def line_markup(
         row.insert(0, _button(label, f"ml:vt:{meal.id}:{want}"))
     join = join_row(db, meal) if joinable else None
     return InlineKeyboardMarkup([row, join] if join else [row])
+
+
+NEW_VARIANT = "🍲 «{new}» — отдельное блюдо, не «{near}»"
+NEW_VARIANTS_SHOWN = 2
+
+
+def new_dishes_line(db, meal: Meal) -> Optional[str]:
+    """02.12: a dish described closer than one already in «🍲 Блюда» became its own;
+    the line says so, and which one it stands apart from. Taken from a saved dish, the
+    meal's line already shows that dish's name. Both the first answer and «⬅️ К ответу
+    бота» say it."""
+    try:
+        pairs = meal_items.new_variants(db, meal)[:NEW_VARIANTS_SHOWN]
+    except Exception:  # a side line: the record itself must still be said
+        logger.warning("new dishes line skipped for meal %s", meal.id, exc_info=True)
+        return None
+    if not pairs:
+        return None
+    lines = [
+        NEW_VARIANT.format(new=html.escape(new), near=html.escape(near))
+        for new, near in pairs
+    ]
+    return "<i>" + "\n".join(lines) + "</i>"
 
 
 def _v_line(t: _Tap, data: str, mid: str) -> Screen:
@@ -1384,6 +1411,8 @@ def _v_line(t: _Tap, data: str, mid: str) -> Screen:
     text = f"{head}: {what}." if what else f"{head}."
     if meal.is_draft:
         text = "\n".join(draft_lines(meal, t.zone, what))
+    else:
+        text = "\n".join(x for x in (text, new_dishes_line(t.db, meal)) if x)
     # No «Считаю…» here: this message may not be the one the read edits at its end (a
     # retry queued while it was a card, a reply's message), and a marker no answer takes
     # away would say «counting» for good (review 2026-11-08, TD-260).

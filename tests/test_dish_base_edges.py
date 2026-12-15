@@ -675,11 +675,11 @@ def _walk(first: dict, *labels) -> dict:
 
 def test_the_groups_topic_is_a_way_that_exists_on_one_dish_and_on_many(db, owner):
     how = explain_screen.TOPICS["groups"].how
-    for label in ("«✏️ Исправить»", "«Ещё ›»", "«🏷 Группы»", "«⬅️ К приёму»"):
+    for label in ("«🔍 Открыть»", "«Ещё ›»", "«🏷 Группы»", "«⬅️ К приёму»"):
         assert label in how
     one = _dish(db, owner, "омлет")
     meal, item = _eat(db, owner, one)
-    fixed = _shown(f"ml:i:{item.id}:r")  # what ✏️ Исправить opens on one dish
+    fixed = _shown(f"ml:i:{item.id}:r")  # what 🔍 Открыть opens on one dish
     assert "Ещё ›" not in _flat(fixed)
     groups = _walk(fixed, "⬅️ К приёму", "Ещё ›", "🏷 Группы")
     assert "🏷 Группы" in groups["text"]
@@ -693,7 +693,7 @@ def test_control_the_fix_button_goes_where_the_walk_starts(db, owner):
     one = _dish(db, owner, "омлет")
     meal, item = _eat(db, owner, one)
     row = meal_card.line_markup(db, meal).inline_keyboard[0]
-    assert row[0].text == "✏️ Исправить"
+    assert row[0].text == "🔍 Открыть"
     assert row[0].callback_data == f"ml:i:{item.id}:r"
 
 

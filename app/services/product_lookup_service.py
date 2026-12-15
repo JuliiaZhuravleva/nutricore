@@ -846,6 +846,28 @@ def _parse_web_nutrition_response(raw: str) -> dict:
     }
 
 
+PHOTO_SEEN_MAX = 240
+
+
+def photo_seen(vision: Optional[dict]) -> Optional[str]:
+    """The vision answer's sentence of what the photo shows, trimmed; None if absent."""
+    seen = (vision or {}).get("seen")
+    if not isinstance(seen, str) or not seen.strip():
+        return None
+    return " ".join(seen.split())[:PHOTO_SEEN_MAX]
+
+
+def _web_macros(parsed: dict) -> Optional[dict]:
+    """The web answer's numbers per 100 g, or None when it gave none."""
+    macros = {
+        "calories": parsed.get("calories_per_100g"),
+        "protein": parsed.get("protein_per_100g"),
+        "fats": parsed.get("fats_per_100g"),
+        "carbs": parsed.get("carbs_per_100g"),
+    }
+    return macros if any(v is not None for v in macros.values()) else None
+
+
 class NameWebSearchStrategy(ResolutionStrategy):
     """Vision food name → Responses-API web_search → OFF re-query (A9).
 
@@ -966,6 +988,11 @@ class NameWebSearchStrategy(ResolutionStrategy):
                     "web_identification": identification,
                     "web_off_requery": off_query,
                 }
+                # 12-04: the web's own numbers stay with the meal even when the
+                # database's won; the raw answer goes after 60 days.
+                web_macros = _web_macros(parsed)
+                if web_macros:
+                    signals_dict["web_prose_macros"] = web_macros
                 if signals.barcode is not None:
                     signals_dict["barcode_unresolved"] = signals.barcode
                 return ResolutionResult(
@@ -1020,12 +1047,7 @@ class NameWebSearchStrategy(ResolutionStrategy):
             "vision_portion_raw": vision.get("portion"),
             "name_query": name_query,
             "web_identification": identification,
-            "web_prose_macros": {
-                "calories": calories,
-                "protein": protein,
-                "fats": fats,
-                "carbs": carbs,
-            },
+            "web_prose_macros": _web_macros(parsed),
         }
         if signals.barcode is not None:
             signals_dict["barcode_unresolved"] = signals.barcode
@@ -1428,6 +1450,12 @@ async def resolve_meal_nutrition(
                 # one site cannot drift out of sync with a seventh strategy.
                 result.signals["caption"] = signals.caption
                 result.signals["portion_source"] = signals.portion_source
+                # 12-04: what the photo showed, in the model's words, kept with the
+                # meal for good (the raw answer goes after 60 days); a later change by
+                # words reads it. One site, as above.
+                seen = photo_seen(signals.vision_result)
+                if seen:
+                    result.signals["photo_seen"] = seen
                 # Only the vision call tags food groups; a database hit keeps
                 # what it saw on the same photo. One site, as above.
                 if signals.vision_result and "food_items" not in result.nutrition:

@@ -125,7 +125,11 @@ _SAVED_DISHES_RULE = """The user message may end with "Saved dishes": the person
         dishes, as a JSON list of {"n": number, "name": str, "serving_g": number|null}. When a
         food in the entry is the same dish or product as one of them (the same kind and
         variant, not merely a similar food), put "saved": n on its "food_items" entry and use
-        that name exactly in "foods" and "food_items". Otherwise "saved": null. If the entry
+        that name exactly in "foods" and "food_items". Otherwise "saved": null. A food the
+        entry describes more closely than a saved name does (a brand, a maker, a flavour, a
+        main ingredient or a kind the saved name lacks: "коктейль с казеином" against a saved
+        "протеиновый коктейль") is not that dish: "saved": null, named and counted from what
+        the entry says. If the entry
         does not say how much of that food was eaten, count "serving_g" per piece or serving
         for "portion_grams" and the numbers."""
 
@@ -459,7 +463,10 @@ class OpenAIService:
             "portion": string,            # the eaten portion, human-readable
             "portion_grams": float|null,  # the SAME portion in absolute grams,
                                           # null if you cannot estimate it
-            "food_items": list[{"name": str, "groups": list[str], "amount": str|null}]
+            "food_items": list[{"name": str, "groups": list[str], "amount": str|null}],
+            "seen": string|null           # one short sentence, in Russian, of what
+                                          # the photo shows: the food as it lies, a
+                                          # pack or label, what is beside it
         }
 
         All macro numbers are ABSOLUTE for the amount actually eaten — never per 100g.
