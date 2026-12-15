@@ -535,7 +535,7 @@ def _record_text(
     return "\n".join(line for line in lines if line)
 
 
-NEW_VARIANT = "🆕 «{new}» — новое блюдо, отдельно от «{near}»"
+NEW_VARIANT = "🍲 «{new}» — отдельное блюдо, не «{near}»"
 NEW_VARIANTS_SHOWN = 2
 
 

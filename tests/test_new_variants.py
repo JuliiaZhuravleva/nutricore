@@ -18,7 +18,7 @@ from app.schemas.meal import MealCreate
 from app.services import capture, meal_items
 
 EATEN = datetime(2026, 12, 2, 14, 0, tzinfo=UTC)
-LINE = "🆕 «коктейль с казеином» — новое блюдо, отдельно от «протеиновый коктейль»"
+LINE = "🍲 «коктейль с казеином» — отдельное блюдо, не «протеиновый коктейль»"
 
 
 @pytest.fixture
@@ -86,15 +86,17 @@ def test_a_variant_beside_a_saved_dish_says_it_stands_apart(db, owner):
 def test_nothing_is_said_without_a_neighbour_or_when_the_dish_is_known(db, owner):
     _older(db, owner, "протеиновый коктейль")
     # control: a first «гречка» has no dish of its kind next to it
-    assert "🆕" not in capture._record_text(db, _meal(db, owner, ["гречка"]), owner)
+    assert "отдельное блюдо" not in capture._record_text(
+        db, _meal(db, owner, ["гречка"]), owner
+    )
     # control: the saved dish itself is no new dish
     known = _meal(db, owner, ["протеиновый коктейль"])
-    assert "🆕" not in capture._record_text(db, known, owner)
+    assert "отдельное блюдо" not in capture._record_text(db, known, owner)
     # control: the variant is new once, its second meal is not
     first = _meal(db, owner, ["коктейль с казеином"])
     assert LINE in capture._record_text(db, first, owner)
     second = _meal(db, owner, ["коктейль с казеином"])
-    assert "🆕" not in capture._record_text(db, second, owner)
+    assert "отдельное блюдо" not in capture._record_text(db, second, owner)
 
 
 def test_a_plate_with_a_variant_says_it_too(db, owner):

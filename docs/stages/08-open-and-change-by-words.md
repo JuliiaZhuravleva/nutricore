@@ -34,8 +34,11 @@ it is linked to, and the plate line. No new screen.
 an entry that names more than a saved dish (a brand, a maker, a flavour, a main
 ingredient: «коктейль с казеином» against a saved «протеиновый коктейль») is not that
 dish; it becomes its own dish, named and counted from what was said. The logged line
-says so only then, in one line: «🆕 «коктейль с казеином» — новое блюдо, отдельно от
-«протеиновый коктейль»». A first dish with no near neighbour says nothing, and a dish
+says so only then, in one line: «🍲 «коктейль с казеином» — отдельное блюдо, не
+«протеиновый коктейль»» (🍲, as 🆕 is not in the drawn set; wording
+after fresh eyes, 15.12). The plate line became «Калории посчитаны на всё вместе,
+не по блюдам»: four of four viewers could not read «Цифры посчитаны на всю
+тарелку». A first dish with no near neighbour says nothing, and a dish
 taken from «🍲 Блюда» needs no line: its name on the record already is the saved one.
 Past meals keep their numbers (a new dish is a new row). Variants grouped under one dish
 in «🍲 Блюда» wait (they need their own screen).

@@ -401,7 +401,7 @@ def test_n1c_plate_says_so_and_chips_lead_to_n2a(db, owner):
             "курица",
             "овощи",
             "<i>📷 Оценка по фото</i>",
-            "Цифры посчитаны на всю тарелку.",
+            "Калории посчитаны на всё вместе, не по блюдам.",
             HINT,
         ]
     )
@@ -414,7 +414,7 @@ def test_n1c_plate_says_so_and_chips_lead_to_n2a(db, owner):
             "<b>🍲 Курица</b>",
             f"В приёме {WHEN}",
             "<i>📷 Оценка по фото</i>",
-            "Цифры посчитаны на всю тарелку.",
+            "Калории посчитаны на всё вместе, не по блюдам.",
         ]
     )
     assert _rows(dish) == [
@@ -639,7 +639,7 @@ def test_quantity_on_a_plate_line_redraws_the_line_and_changes_nothing(db, owner
     item = crud_meal_item.live(db, meal.id)[0]
     events = _counts(db)
     screen = _tap(db, f"ml:q:{item.id}:2:r")
-    assert "Цифры посчитаны на всю тарелку." in screen.text
+    assert "Калории посчитаны на всё вместе, не по блюдам." in screen.text
     assert _counts(db) == events
     assert meal.calories == 620.0
 
@@ -1198,11 +1198,11 @@ def test_plate_replace_and_remove_say_the_numbers_stayed(db, owner):
     replaced = _tap(db, f"ml:pr:{rice.id}:{bread.id}:r")
     assert _text_lines(replaced)[0] == (
         "<i>✓ Заменено: рис → хлеб. "
-        "Цифры посчитаны на всю тарелку, поэтому не менялись.</i>"
+        "Калории посчитаны на всё вместе, поэтому не менялись.</i>"
     )
     removed = _tap(db, f"ml:x:{chicken.id}:r")
     assert _text_lines(removed)[0] == (
-        "<i>✓ Убрано: курица. Цифры посчитаны на всю тарелку, поэтому не менялись.</i>"
+        "<i>✓ Убрано: курица. Калории посчитаны на всё вместе, поэтому не менялись.</i>"
     )
     db.refresh(meal)
     assert meal.calories == 620.0
