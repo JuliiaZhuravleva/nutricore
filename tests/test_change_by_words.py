@@ -7,7 +7,7 @@ import pytest
 from app.crud.crud_meal_item import crud_meal_item
 from app.models import MealMessage
 from app.services import capture
-from app.services.meal_words import correction, refine
+from app.services.meal_words import correction, refine, renamed
 from tests.test_capture_router import (  # noqa: F401 (fixtures)
     CHAT,
     NOW_TS,
@@ -127,9 +127,56 @@ def test_control_other_words_go_to_the_model(db, owner, reader, clock, names, wo
     assert len(reader.planned) == 1
 
 
-def test_the_said_part_ends_where_the_next_thought_starts():
-    assert refine("салат был с маслом, а суп без сметаны") == ("салат", "с маслом")
-    assert refine("салат был с маслом. Вкусно") == ("салат", "с маслом")
+def test_more_said_than_what_with_is_the_models_to_read():
+    # review 2026-12-16: the rule once kept «с маслом» and dropped the soup silently
+    for words in (
+        "салат был с маслом, а суп без сметаны",
+        "салат был с маслом. Вкусно",
+        "салат был с маслом и очень вкусный",
+        "суп был без соли но вкусный",
+        "пицца была на двоих",
+        "кефир был на ночь",
+        "кофе был с мамой",
+    ):
+        assert refine(words) is None, words
+    # control: an end mark alone, or a longer «what with», is still the rule's
+    assert refine("салат был с маслом.") == ("салат", "с маслом")
+    assert refine("салат был с оливковым маслом!") == ("салат", "с оливковым маслом")
+
+
+@pytest.mark.parametrize(
+    "name, said, new",
+    [
+        ("суп со сметаной", "без сметаны", "суп без сметаны"),
+        ("кофе с сахаром", "без сахара", "кофе без сахара"),
+        ("салат без масла", "с маслом", "салат с маслом"),
+        ("суп со сметаной и зеленью", "без сметаны", None),  # not at the end: model
+        ("салат", "с маслом", "салат с маслом"),
+        ("салат с маслом", "с маслом", "салат с маслом"),
+        ("салат с маслом", "без сметаны", "салат с маслом без сметаны"),
+    ],
+)
+def test_the_opposite_at_the_names_end_is_replaced(name, said, new):
+    assert renamed(name, said) == new
+
+
+def test_a_reply_that_says_the_opposite_renames_it_right(db, owner, reader, clock):
+    meal = _meal_now(db, owner, names=("суп со сметаной", "хлеб"), minutes_ago=30)
+    send(text("суп был без сметаны", reply_to_message=_mapped(db, meal)))
+    assert _names(db, meal) == ["суп без сметаны", "хлеб"]
+    assert reader.planned == []
+
+
+def test_two_dishes_in_one_reply_go_to_the_model(db, owner, reader, clock):
+    meal = _meal_now(db, owner, names=("салат", "суп"), minutes_ago=30)
+    reader.plan = "none"
+    send(
+        text(
+            "салат был с маслом, а суп без сметаны", reply_to_message=_mapped(db, meal)
+        )
+    )
+    assert len(reader.planned) == 1
+    assert _names(db, meal) == ["салат", "суп"]
 
 
 def test_a_dish_already_named_so_is_not_named_twice(db, owner, reader, clock):

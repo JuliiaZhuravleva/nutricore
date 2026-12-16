@@ -1094,9 +1094,10 @@ def new_variants(db: Session, meal: Meal) -> list:
     """(new dish's name, the older dish it stands next to) for each dish this meal put
     in «🍲 Блюда» beside one of the same kind (owner's note 02.12: «новый создаётся, не
     новый — нет прозрачности»). A dish is new when it was made with this meal (its row
-    is no older than the meal's), so a redraw of this line says the same; it stands next to an older live dish of the same head noun
-    («коктейль с казеином» and «протеиновый коктейль»). A new dish with no such
-    neighbour says nothing: a person's first meals make nothing but new dishes."""
+    is no older than the meal's), so a redraw of this line says the same; it stands
+    next to an older live dish of the same head noun («коктейль с казеином» and
+    «протеиновый коктейль»). A new dish with no such neighbour says nothing: a
+    person's first meals make nothing but new dishes."""
     if meal.created_at is None:
         return []
     made = _naive(meal.created_at)

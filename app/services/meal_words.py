@@ -32,7 +32,7 @@ _HOUR_FIRST = re.compile(
     _FLAGS,
 )
 _HOUR_LAST = re.compile(
-    r"\b(?:(вчера)\s+)?в\s+(\d{1,2})(?:\s+час(?:а|ов)?)?\s*$", _FLAGS
+    r"\b(?:(вчера)\s+)?в\s+(\d{1,2})(?:\s+час(?:а|ов)?)?[\s.!…]*$", _FLAGS
 )
 _AGO = re.compile(r"\b(полчаса|час)\s+назад\b", _FLAGS)
 # «сейчас крекеры», «только что съела суп»: the moment it is said. Not
@@ -104,8 +104,12 @@ def without_name(text: str) -> str:
 # R0: what parts one clause from the next, «утром каша, в 19:30 паста»: a comma, a
 # semicolon, a dash, a standalone «и» or «а» between words, and a sentence's end
 # (a voice comes as sentences: «Вчера пирожки. Это вечером. И сейчас чай»). An end is
-# followed by a space and more words, and never comes after a digit («72.4», «2.»).
-_CLAUSE_EDGE = re.compile(r"[,;—]|(?<!\d)[.!?…]+(?=\s+\S)|(?<!\S)[иа](?!\S)", _FLAGS)
+# followed by a space and more words, so «72.4» stays one number; a list's number
+# («1. каша\n2. суп») is no end either, but after a time it ends a sentence as anywhere
+# else («Сырники в 9. Суп в 14.»).
+_CLAUSE_EDGE = re.compile(
+    r"[,;—]|(?<!^\d)(?<!\n\d)[.!?…]+(?=\s+\S)|(?<!\S)[иа](?!\S)", _FLAGS
+)
 
 
 @dataclass(frozen=True)
@@ -487,13 +491,17 @@ def correction(text: str) -> Optional[tuple]:
 # meal reads it, never a loose message; what is not surely about a dish goes the old
 # way, as an added dish.
 _REFINE = re.compile(r"(.+?)\s+был[аои]?\s+((?:с|со|без|из|на)\s+.+)", _WORDS)
-# where the said part ends: «салат был с маслом, а суп без сметаны» is about the salad
+# where the said part ends; anything said after it («салат был с маслом, а суп без
+# сметаны», «…и очень вкусный») is more than one rename: the model reads it (stage 9)
 _REFINE_END = re.compile(r"\s*(?:[,.;!\n]|\s+а\s+).*", _WORDS)
+_MORE = frozenset("и а но зато или очень даже тоже".split())
 # «с утра», «на завтрак», «из столовой», «с собой»: when, where or how, not what with
 _NOT_WITH = frozenset(
     "утра вечера ночи обеда ужина завтрака завтрак обед ужин перекус полдник собой "
     "друзьями вчера сегодня утром днём днем вечером ночью работе работы работу кафе "
-    "столовой ресторана ресторане доставки доставке магазина дома улице".split()
+    "столовой ресторана ресторане доставки доставке магазина дома улице ночь двоих "
+    "троих четверых пару мамой папой мужем женой подругой подругами другом детьми "
+    "ребенком ребёнком сыном дочкой дочерью коллегами семьей семьёй".split()
 )
 _NOT_DISH = frozenset("я ты мы вы он она оно они это всё все тут там".split())
 
@@ -508,16 +516,50 @@ def refine(text: str) -> Optional[tuple]:
     if match is None:
         return None
     dish = match.group(1).strip(_NAME_EDGE)
-    rest = _REFINE_END.sub("", match.group(2)).strip(_NAME_EDGE)
+    said = match.group(2).strip()
+    rest = _REFINE_END.sub("", said).strip(_NAME_EDGE)
+    if re.search(r"[а-яёa-z]", said[len(rest) :], _WORDS):  # more was said after it
+        return None
     words = dish.casefold().split()
     if not words or any(w in _NOT_DISH for w in words):
         return None
     if not any(len(w) >= 3 for w in words):
         return None
     rest_words = rest.casefold().split()
-    if len(rest_words) < 2 or any(w.strip(_NAME_EDGE) in _NOT_WITH for w in rest_words):
+    if len(rest_words) < 2 or any(
+        w.strip(_NAME_EDGE) in _NOT_WITH | _MORE for w in rest_words
+    ):
         return None
     return dish, rest
+
+
+_WITH, _WITHOUT = ("с", "со"), ("без",)
+
+
+def _kin(a: str, b: str) -> bool:
+    """One word in two cases: «масла» and «маслом», «сметаной» and «сметаны»."""
+    a, b = _plain(a), _plain(b)
+    same = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        same += 1
+    return same >= max(3, min(len(a), len(b)) - 2)
+
+
+def renamed(name: str, rest: str) -> Optional[str]:
+    """The dish's new name once «с маслом» is said of it. A name that says the
+    opposite at its end («суп со сметаной», said «без сметаны») has that part
+    replaced; said elsewhere in the name, it is not ours to rewrite (None)."""
+    if rest.casefold() in name.casefold():  # said already: no «с маслом с маслом»
+        return name
+    prep, *what = rest.casefold().split()
+    against = _WITHOUT if prep in _WITH else _WITH if prep in _WITHOUT else ()
+    words = name.split()
+    for n in range(len(words) - 1):
+        if words[n].casefold() in against and what and _kin(words[n + 1], what[0]):
+            return " ".join(words[:n] + [rest]) if n + 2 == len(words) else None
+    return f"{name} {rest}"
 
 
 def _same_word(said: str, named: str) -> bool:

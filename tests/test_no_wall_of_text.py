@@ -24,6 +24,7 @@ from app.services import explain_screen as explain
 from app.services import (
     feedback_screen,
     food_lists,
+    meal_fix,
     morning,
     reminders,
     usual_foods,
@@ -117,6 +118,16 @@ def _screens():
     ] * usual_foods.MAX_SHOWN
     meal = SimpleNamespace(id=1, description="", nutrients={"foods": names})
     yield "morning:written", morning._written_view(row, meal, 1).text
+    # stage 9: a reply's words that changed nothing, and several changes with a rest
+    when = "пн 26 октября, 13:20"
+    yield "fix:nothing", meal_fix.NOTHING.format(when=when)
+    many = [
+        ("change", {"was": "салат овощной", "new": "салат овощной с маслом"}),
+        ("remove", {"name": "хлеб ржаной"}),
+        ("grams", {"name": "паста карбонара", "grams": "150"}),
+        ("add", {"name": "сыр пармезан"}),
+    ]
+    yield "fix:many", meal_fix._text(many, when) + "\n" + meal_fix.LEFT_OUT
 
 
 @pytest.mark.parametrize("name,text", list(_screens()), ids=lambda v: str(v)[:30])

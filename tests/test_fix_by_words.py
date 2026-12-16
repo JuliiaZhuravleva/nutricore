@@ -98,12 +98,37 @@ def test_the_prompts_own_example_passes_the_checks():
             "салат был без сметаны",
             "says without «сметаной»",
         ),
+        # review 2026-12-16: the word, not a piece of another one
+        ('share #1 "паста" 1/2', "паста получилась суховатая", "names no share"),
+        ('share #1 "паста" 2', "пасты была половина", "another share"),
+        ('grams #1 "паста" 2', "пасты 2 тарелки было", "in grams"),
+        ('remove #1 "паста"', "паста была не горячая", "never says it was not"),
+        ('remove #2 "салат"', "салат был без соли", "never says it was not"),
     ],
 )
 def test_a_line_the_message_does_not_bear_is_refused(answer, message, why):
     fixed = _check(answer, message)
     assert fixed.acts == []
     assert len(fixed.bad) == 1 and why in fixed.bad[0][1]
+
+
+@pytest.mark.parametrize(
+    "answer, message",
+    [
+        ('remove #3 "хлеб"', "хлеба не было"),
+        ('remove #3 "хлеб"', "хлеб я не ела"),
+        ('remove #3 "хлеб"', "всё было, но без хлеба"),
+        ('remove #3 "хлеб"', "убери хлеб"),
+        ('remove #3 "хлеб"', "хлеба нет"),
+        ('share #1 "паста" 1/2', "пасты пол тарелки"),
+        ('share #1 "паста" 1/3', "пасты треть"),
+        ('grams #1 "паста" 200', "пасты 200 г"),
+        ('grams #1 "паста" 200', "пасты было 200."),
+    ],
+)
+def test_control_what_the_message_does_say_passes(answer, message):
+    fixed = _check(answer, message)
+    assert fixed.bad == [] and len(fixed.acts) == 1, fixed.bad
 
 
 def test_a_shortened_name_of_the_numbered_dish_is_its_own():
@@ -286,9 +311,10 @@ def test_lines_that_fail_the_checks_twice_change_nothing(db, owner, reader, cloc
     assert len(reader.planned) == 2  # one more try with the reasons
     assert "never says «сыр»" in reader.planned[1][-1]["content"]
     line = _last_line(wire)
-    assert line["text"].startswith("В приёме пн 26 октября, ")
+    assert line["text"].startswith("<b>Ничего не изменено</b> в приёме пн 26 октября, ")
     assert line["text"].endswith(
-        "ничего не изменено: не получилось понять, что поменять. Можно написать иначе или поправить через «🔍 Открыть»."
+        "\nНе получилось понять, что поменять. Можно написать иначе или поправить "
+        "через «🔍 Открыть»."
     )
     assert _kb(line)[-1][-1] == f"ml:o:{meal.id}:r"
 
@@ -308,7 +334,7 @@ def test_none_says_nothing_changed(db, owner, reader, clock):
     reader.plan = "none"
     wire = _reply(db, meal, "было вкусно, спасибо большое")
     assert _names(db, meal) == ["салат"]
-    assert "ничего не изменено" in _last_line(wire)["text"]
+    assert "Ничего не изменено" in _last_line(wire)["text"]
 
 
 def test_a_dish_name_in_reply_is_still_one_more_dish(db, owner, reader, clock):
@@ -403,4 +429,132 @@ def test_a_dish_whose_numbers_do_not_come_is_logged(db, owner, reader, clock, ca
     reader.plan = 'add "компот"'
     reader.answer = {}
     _reply(db, meal, "и компот ещё был")
-    assert "Fixed dish left without numbers" in caplog.text
+    item = db.scalars(select(MealItem).where(MealItem.name == "компот")).one()
+    assert f"Fixed dish {item.id} left without numbers" in caplog.text
+
+
+# --- review of 2026-12-16: the guards each have a control ------------------------------
+
+
+def test_a_forwarded_reply_never_reaches_the_model(db, owner, reader, clock):
+    meal = _meal_now(db, owner, names=("салат", "хлеб"))
+    reader.plan = 'remove #2 "хлеб"'
+    message = text(
+        "хлеба не было",
+        reply_to_message=_mapped(db, meal),
+        forward_origin={"type": "hidden_user", "sender_user_name": "x", "date": 1},
+    )
+    run(said(message))
+    assert reader.planned == []
+    assert "хлеб" in _names(db, meal)
+    assert db.scalars(select(MessagePlan).where(MessagePlan.want == "fix")).all() == []
+
+
+def test_a_second_run_of_one_plan_writes_nothing(db, owner, reader, clock, monkeypatch):
+    meal = _meal_now(db, owner, names=("салат",))
+    real, seconds = meal_fix.execute, []
+
+    def twice(db_, plan_id, fixed, came):
+        shown = real(db_, plan_id, fixed, came)
+        seconds.append(real(db_, plan_id, fixed, came))
+        return shown
+
+    monkeypatch.setattr(meal_fix, "execute", twice)
+    reader.plan = 'add "компот"'
+    _reply(db, meal, "и компот ещё был")
+    assert seconds == [None]
+    assert _names(db, meal) == ["салат", "компот"]
+
+
+def test_one_failed_change_keeps_the_others_and_their_undo(
+    db, owner, reader, clock, monkeypatch, caplog
+):
+    caplog.set_level(logging.INFO)
+    meal = _meal_now(db, owner, names=("салат", "хлеб"))
+    real = meal_fix._do
+
+    def broken_remove(db_, user, meal_, act, item):
+        if act.verb == REMOVE:
+            raise RuntimeError("db went away")
+        return real(db_, user, meal_, act, item)
+
+    monkeypatch.setattr(meal_fix, "_do", broken_remove)
+    reader.plan = 'change #1 "салат" to "салат с маслом"\nremove #2 "хлеб"'
+    wire = _reply(db, meal, "в салате было масло, а хлеба не было")
+    assert _names(db, meal) == ["салат с маслом", "хлеб"]
+    line = _last_line(wire)
+    assert line["text"].startswith("Заменено в приёме пн 26 октября, ")
+    assert line["text"].endswith(meal_fix.LEFT_OUT)
+    assert _kb(line)[1][0].startswith("ml:u:")  # its own way back
+    assert "Fix act remove failed: RuntimeError at" in caplog.text
+    tap(_kb(line)[1][0])
+    assert _names(db, meal) == ["салат", "хлеб"]
+
+
+def _two_changes(db, owner):
+    meal = _meal_now(db, owner, names=("салат", "хлеб", "суп"))
+    return meal, 'change #1 "салат" to "салат с маслом"\nremove #2 "хлеб"'
+
+
+def _events_of(db) -> list:
+    db.expire_all()
+    plan = db.scalars(select(MessagePlan).where(MessagePlan.want == "fix")).one()
+    return plan.commands["events"]
+
+
+def test_undo_together_refuses_a_join_or_split(db, owner, reader, clock, caplog):
+    from app.models import RecordEvent
+    from app.services import meal_items
+
+    caplog.set_level(logging.INFO)
+    meal, reader.plan = _two_changes(db, owner)
+    _reply(db, meal, "в салате было масло, а хлеба не было")
+    ids = _events_of(db)
+    db.get(RecordEvent, ids[0]).kind = "join"
+    db.commit()
+    assert meal_items.undo_together(db, owner.id, ids).status == meal_items.REFUSED
+    assert "Undo of 2 changes refused: kind" in caplog.text
+    assert _names(db, meal) == ["салат с маслом", "суп"]
+
+
+def test_undo_together_refuses_what_no_longer_holds(db, owner, reader, clock, caplog):
+    from app.services import meal_items
+
+    caplog.set_level(logging.INFO)
+    meal, reader.plan = _two_changes(db, owner)
+    _reply(db, meal, "в салате было масло, а хлеба не было")
+    ids = _events_of(db)
+    salad = db.scalars(select(MealItem).where(MealItem.name == "салат с маслом")).one()
+    salad.name = "салат с маслом и солью"  # changed with no event of its own
+    db.commit()
+    assert meal_items.undo_together(db, owner.id, ids).status == meal_items.REFUSED
+    assert "Undo of 2 changes refused: not as written" in caplog.text
+
+
+def test_undo_together_refuses_another_persons_changes(db, owner, reader, clock):
+    from app.services import meal_items
+
+    meal, reader.plan = _two_changes(db, owner)
+    _reply(db, meal, "в салате было масло, а хлеба не было")
+    ids = _events_of(db)
+    assert meal_items.undo_together(db, owner.id + 999, ids).status == meal_items.STALE
+    assert _names(db, meal) == ["салат с маслом", "суп"]
+
+
+def test_a_crash_after_the_changes_keeps_the_line_and_its_undo(
+    db, owner, reader, clock, monkeypatch, caplog
+):
+    meal = _meal_now(db, owner, names=("салат", "хлеб"))
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("db went away")
+
+    monkeypatch.setattr(capture, "_retouch_of", broken)
+    reader.plan = 'remove #2 "хлеб"'
+    wire = _reply(db, meal, "хлеба там не было")
+    assert _names(db, meal) == ["салат"]
+    line = _last_line(wire)
+    assert line["text"] != capture.PLAN_ANSWER_LOST
+    assert "after the changes, RuntimeError at" in caplog.text
+    tap(_kb(line)[1][0])
+    assert _names(db, meal) == ["салат", "хлеб"]

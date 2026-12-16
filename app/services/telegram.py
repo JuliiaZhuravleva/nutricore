@@ -1825,7 +1825,7 @@ async def _fix_read(plan_id: int, ask):
                 input_ref=f"plan:{plan_id}",
             )
     except Exception as e:
-        logger.warning("Fix %s not read: %s", plan_id, type(e).__name__)
+        logger.warning("Fix %s not read: %s", plan_id, _failed(e))
         return None
 
 
@@ -1879,10 +1879,14 @@ async def _fill_fix_dishes(fills: list, telegram_id: int) -> None:
                     db, fill.item_id, fill.rev + moved, fill.event_id, nutrition
                 ):
                     moved += 1
-                else:
-                    logger.info("Fixed dish left without numbers: not written")
+                else:  # changed meanwhile, or the model gave no usable numbers
+                    logger.warning(
+                        "Fixed dish %s left without numbers: not written", fill.item_id
+                    )
         except Exception as e:
-            logger.warning("Fixed dish left without numbers: %s", type(e).__name__)
+            logger.warning(
+                "Fixed dish %s left without numbers: %s", fill.item_id, _failed(e)
+            )
 
 
 async def _plan_done(application: Application, ask, checked) -> None:

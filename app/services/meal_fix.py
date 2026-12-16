@@ -12,7 +12,9 @@ and said so. All the changes of one message come back with one «↩️ Верн
 from __future__ import annotations
 
 import logging
+import os
 import re
+import traceback
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -62,7 +64,19 @@ _FIX_WORDS = {
     "оказалось",
 }
 _FIX_STEMS = ("половин", "полпорц", "полтарел", "двойн", "полтор", "четверт")
-_SHARE_WORDS = ("половин", "пол", "треть", "четверт", "вдвое", "двойн", "полтор")
+_SHARE_WORDS = (
+    ("пол", (0.5,)),  # «пол тарелки», «пол-порции»: the word alone
+    ("половин", (0.5,)),
+    ("полпорц", (0.5,)),
+    ("полтарел", (0.5,)),
+    ("трет", (1 / 3, 2 / 3)),
+    ("четверт", (0.25, 0.75)),
+    ("вдвое", (2.0,)),
+    ("двойн", (2.0,)),
+    ("полтор", (1.5,)),
+)
+# a count, not grams: «2 куска», «3 ложки»
+_NOT_GRAMS = r"шт|тарел|порц|кус|лож|стак|чаш|упак|пач|бан|бут|ломт|раз|кг"
 
 
 def _plain(text: str) -> str:
@@ -108,13 +122,23 @@ def _form_of(word: str, other: str) -> bool:
     return same >= max(3, short - 1)
 
 
-# A message that takes a dish out says so: «не было», «без хлеба», «убери».
-_NO_WORDS = {"не", "нет", "ни", "без"}
+# A message that takes a dish out says so: «не было», «не ела», «без хлеба», «убери».
+# A bare «не» is not enough: «суп был не горячий» keeps the soup.
 _NO_STEMS = ("убр", "убер", "удал", "лишн")
+_NOT_EATEN = ("был", "ел", "съе", "пил", "выпи", "бра", "взя", "ест")
 
 
-def _says_no(said: list) -> bool:
-    return any(w in _NO_WORDS or w.startswith(_NO_STEMS) for w in said)
+def _says_gone(said: list, seen: Seen, number: int) -> bool:
+    dish = [w for w in _words(seen.names[number - 1]) if w not in _GLUE]
+    for n, w in enumerate(said):
+        after = said[n + 1] if n + 1 < len(said) else ""
+        if w.startswith(_NO_STEMS) or w in ("нет", "ни"):
+            return True
+        if w == "без" and any(_said(d, [after]) for d in dish):
+            return True
+        if w == "не" and after.startswith(_NOT_EATEN):
+            return True
+    return False
 
 
 def _without(said: list) -> list:
@@ -141,9 +165,17 @@ def _added_against(words: list, said: list) -> list:
     ]
 
 
-def _says_share(text: str) -> bool:
-    plain = _plain(text)
-    return bool(re.search(r"\d", plain)) or any(w in plain for w in _SHARE_WORDS)
+def _shares_said(text: str) -> tuple:
+    """The shares the message's own words give: «половина» 1/2, «треть» 1/3 or 2/3; a
+    number may be any share. Whole words only: «полезный» or «получилось» is none."""
+    said = set()
+    for w in _words(text):
+        if w.isdigit():
+            return SHARES
+        for stem, values in _SHARE_WORDS:
+            if w == stem or (stem != "пол" and w.startswith(stem)):
+                said.update(values)
+    return tuple(said)
 
 
 # --- the lines ------------------------------------------------------------------------
@@ -291,7 +323,7 @@ def _why_not(act: Act, said: list, text: str, seen: Seen, touched: set) -> str:
             return f"dish #{act.number} is changed twice"
         if not _names_dish(said, seen, act.number):
             return f"the message never names dish #{act.number} «{name}»"
-        if act.verb == REMOVE and not _says_no(said):
+        if act.verb == REMOVE and not _says_gone(said, seen, act.number):
             return "the message never says it was not eaten"
     if act.verb == ADD:
         words = _words(act.name)
@@ -321,14 +353,18 @@ def _why_not(act: Act, said: list, text: str, seen: Seen, touched: set) -> str:
     if act.verb == GRAMS:
         if not 0 < act.value <= GRAMS_MAX:
             return "grams out of range"
-        if not re.search(rf"(?<!\d){int(act.value)}(?!\d)", text):
-            return "the message never says that number"
+        number = rf"(?<!\d){int(act.value)}(?!\d)(?![.,]?\s*(?:{_NOT_GRAMS}))"
+        if not re.search(number, _plain(text)):
+            return "the message never says that number in grams"
         return ""
     if act.verb == SHARE:
         if not any(abs(act.value - s) < 0.02 for s in SHARES):
             return "a share that is not a plain fraction"
-        if not _says_share(text):
+        said_shares = _shares_said(text)
+        if not said_shares:
             return "the message names no share"
+        if not any(abs(act.value - s) < 0.02 for s in said_shares):
+            return "the message names another share"
         if _grams_of(seen, act.number) is None:
             return "the dish has no weight to take a share of"
     return ""
@@ -414,15 +450,21 @@ async def read(svc, text: str, seen: Seen, *, telegram_id, input_ref: str) -> Fi
     ]
     try:
         logged = await _ask(svc, messages, telegram_id, input_ref)
-    except Exception:
+    except Exception as e:
         if not fixed.acts:
             raise
-        logger.warning("Fix by words: the second try failed, the first stands")
+        logger.warning(
+            "Fix by words: the second try failed (%s), the first stands", _where(e)
+        )
         return fixed
     acts, bad = parse(logged.get("answer"))
     again = check(_merged(fixed.acts, acts), bad, text, seen)
-    if again.bad:
-        logger.info("Fix by words: %d lines left out", len(again.bad))
+    if again.bad:  # the reasons only: the lines hold the person's words
+        logger.info(
+            "Fix by words: %d lines left out: %s",
+            len(again.bad),
+            "; ".join(why for _, why in again.bad),
+        )
     return again
 
 
@@ -460,13 +502,16 @@ def seen_of(db, ask) -> Optional[Seen]:
 
     came = ask.came
     user = capture.user_of(db, came)
-    if came.reply_to is None:
+    if came.reply_to is None or user is None:
+        logger.info("Fix target gone: no reply or no person")
         return None
     meal = capture.replied_meal(db, came.chat_id, came.reply_to, user)
     if meal is None or meal.deleted_at is not None:
+        logger.info("Fix target gone: %s", "deleted" if meal else "no meal")
         return None
     items = crud_meal_item.live(db, meal.id)
     if not items:
+        logger.info("Fix target gone: meal %s has no dishes", meal.id)
         return None
     return Seen(
         meal_id=meal.id,
@@ -496,8 +541,9 @@ LEFT_OUT = (
     "❓ <i>Не всё получилось разобрать: остальное поправь через «🔍 Открыть».</i>"
 )
 NOTHING = (
-    "В приёме {when} ничего не изменено: не получилось понять, что поменять. "
-    "Можно написать иначе или поправить через «🔍 Открыть»."
+    "<b>Ничего не изменено</b> в приёме {when}\n"
+    "Не получилось понять, что поменять. Можно написать иначе или поправить через "
+    "«🔍 Открыть»."
 )
 SAME = "В приёме {when} уже так записано."
 
@@ -543,8 +589,12 @@ def execute(db, plan_id: int, fixed: Fixed, came) -> Optional[Shown]:
     db.commit()
     known, rev = capture._record_text(db, meal, user), meal.rev
     line, new_items, events = _apply(db, user, meal, fixed, when)
-    line.retouch = capture._retouch_of(db, user, meal, known, rev)
-    capture._keep(db, came, user, meal.id)
+    try:  # the changes are written: whatever fails now, the line and its undo stand
+        line.retouch = capture._retouch_of(db, user, meal, known, rev)
+        capture._keep(db, came, user, meal.id)
+    except Exception as e:
+        db.rollback()
+        logger.error("Fix of meal %s: after the changes, %s", meal.id, _where(e))
     plan = db.get(MessagePlan, plan_id)
     plan.commands = {**commands, "events": events}
     db.commit()
@@ -586,8 +636,14 @@ def _apply(db, user, meal, fixed: Fixed, when: str) -> tuple:
             if item is None:  # gone or moved since the read
                 left += 1
                 continue
-        done = _do(db, user, meal, act, item)
+        try:
+            done = _do(db, user, meal, act, item)
+        except Exception as e:  # the acts before it are written: say them, keep undo
+            db.rollback()
+            logger.error("Fix act %s failed: %s", act.verb, _where(e))
+            done = None
         if done is None:
+            logger.info("Fix act %s left out", act.verb)
             left += 1
             continue
         kind, words, change, new = done
@@ -610,6 +666,16 @@ def _apply(db, user, meal, fixed: Fixed, when: str) -> tuple:
     else:
         markup = undo_all_markup(meal.id, events)
     return capture.Line(text, markup, meal_id=meal.id, view="other"), new_items, events
+
+
+def _where(e: BaseException) -> str:
+    """The error's type and innermost place; never its message, which for a database
+    error holds the person's row (as ``telegram._failed``)."""
+    frames = traceback.extract_tb(e.__traceback__)
+    if not frames:
+        return type(e).__name__
+    where = frames[-1]
+    return f"{type(e).__name__} at {os.path.basename(where.filename)}:{where.lineno}"
 
 
 def _do(db, user, meal, act: Act, item) -> Optional[tuple]:
