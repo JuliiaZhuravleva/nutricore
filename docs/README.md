@@ -24,6 +24,7 @@ folder is the map — start with the row that matches what you want.
 
 ## Assistant / coordination files (AI-facing, not product docs)
 - [../CLAUDE.md](../CLAUDE.md) — assistant guide & conventions
+- [ai-assistant-guide.md](ai-assistant-guide.md) — long reference for assistants: layout, patterns, how-tos, troubleshooting
 - [../HANDOFF.md](../HANDOFF.md) — latest session state
 - [../_registry.md](../_registry.md) — work log · [../_tech-debt.md](../_tech-debt.md) — debt registry
 
