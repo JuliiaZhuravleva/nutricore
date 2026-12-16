@@ -96,6 +96,7 @@ from app.services.meal_words import correction as _correction
 from app.services.meal_words import matching as _matching
 from app.services.meal_words import naming as _naming
 from app.services.meal_words import refine as _refine
+from app.services.meal_words import renamed as _renamed
 from app.services.meal_words import message_name, part_times, said_name
 from app.services.meal_words import says_no as _says_no
 from app.services.meal_words import says_several, time_words, without_name
@@ -1197,10 +1198,9 @@ def _refined(db, meal: Meal, text: str) -> Optional[tuple]:
     found = _naming(crud_meal_item.live(db, meal.id), said[0])
     if len(found) != 1:
         return None
-    item, rest = found[0], said[1]
-    if rest.casefold() in item.name.casefold():  # said already: no «с маслом с маслом»
-        return item, item.name
-    return item, f"{item.name} {rest}"
+    item = found[0]
+    name = _renamed(item.name, said[1])
+    return (item, name) if name else None
 
 
 def _is_stop_word(text: str) -> bool:

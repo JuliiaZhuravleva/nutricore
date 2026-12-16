@@ -36,7 +36,7 @@ def _local(moment):
     return moment.astimezone(ZONE).replace(tzinfo=None)
 
 
-def test_the_notes_voice_goes_to_the_planner():
+def test_a_night_voice_goes_to_the_planner():
     assert mw.says_several(VOICE, SENT, ZONE)
     assert pw.wants_plan(VOICE, SENT, ZONE) == pw.MEALS
 
@@ -68,6 +68,9 @@ def test_sentence_ends_part_but_a_number_point_does_not():
     assert mw.clauses("суп. Каша") == ["суп", " Каша"]
     for one in ("вес 72.4 кг", "утром каша.", "1. каша\n2. суп"):  # control: no cut
         assert mw.clauses(one) == [one], one
+    # review 2026-12-16: a sentence that ends on its time still ends
+    for words in ("Сырники в 9. Суп в 14.", "Вчера ужин в 20:00. Сейчас крекеры"):
+        assert mw.says_several(words, SENT, ZONE), words
 
 
 def test_one_time_over_several_sentences_stays_one_meal():
